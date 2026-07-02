@@ -34,6 +34,7 @@ void codegen_emit_u8(codegen_buf_t *buf, uint8_t v);
 void codegen_emit_u16(codegen_buf_t *buf, uint16_t v);
 void codegen_emit_u32(codegen_buf_t *buf, uint32_t v);
 void codegen_emit_i32(codegen_buf_t *buf, int32_t v);
+void codegen_emit_u64(codegen_buf_t *buf, uint64_t v);
 
 int codegen_module_from_ir(const ir_module_t *mod, codegen_module_t *out);
 void codegen_module_free(codegen_module_t *mod);

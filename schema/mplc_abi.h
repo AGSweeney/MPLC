@@ -258,6 +258,10 @@ typedef enum {
     MPLC_OP_MOD_U32 = 64,
     MPLC_OP_NEG_R64 = 65,
 
+    /* Native FB access with dynamic instance offset (popped from stack) */
+    MPLC_OP_CALL_NATIVE_FB_DYN = 66, /* u16 fb_type, i32 argc; stack: params..., inst_off */
+    MPLC_OP_READ_FB_FIELD_DYN  = 67, /* u16 fb_type, u8 field, u8 type; stack: inst_off */
+
     /* SFC */
     MPLC_OP_SFC_ENTER  = 70,
     MPLC_OP_SFC_EXIT   = 71,
@@ -369,7 +373,8 @@ typedef enum {
     MPLC_FN_STR_REPLACE = 58, /* (dst, cap, a, b, len, pos) -> dst */
     MPLC_FN_STR_FIND    = 59, /* (a, b) -> i32 position or 0 */
     MPLC_FN_STR_CMP     = 60, /* (a, b) -> i32 (-1/0/1) */
-    MPLC_FN_STR_FROM_LIT = 61 /* unused placeholder */
+    MPLC_FN_STR_FROM_LIT = 61, /* unused placeholder */
+    MPLC_FN_MEM_COPY    = 62  /* (dst, src, size) -> dst; raw data copy */
 } mplc_native_fn_t;
 
 typedef enum {

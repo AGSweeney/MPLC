@@ -706,6 +706,19 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         push_i32(vm, found);
         break;
     }
+    case MPLC_FN_MEM_COPY: {
+        int32_t size = pop_i32(vm);
+        int32_t src = pop_i32(vm);
+        int32_t dst = pop_i32(vm);
+        if (size > 0 && dst >= 0 && src >= 0 &&
+            mem_ok(vm, (uint32_t)dst, (uint32_t)size) &&
+            mem_ok(vm, (uint32_t)src, (uint32_t)size)) {
+            memmove(vm->cfg.global_data + dst, vm->cfg.global_data + src,
+                    (size_t)size);
+        }
+        push_i32(vm, dst);
+        break;
+    }
     case MPLC_FN_STR_CMP: {
         int32_t sb = pop_i32(vm);
         int32_t sa = pop_i32(vm);
@@ -1305,6 +1318,38 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             int32_t param_count = read_i32_pc(&pc);
             if (exec_native_fb(vm, fb_type, inst_off, param_count) != 0) {
                 return -3;
+            }
+            break;
+        }
+        case MPLC_OP_CALL_NATIVE_FB_DYN: {
+            uint16_t fb_type = read_u16_pc(&pc);
+            int32_t param_count = read_i32_pc(&pc);
+            int32_t inst_off = pop_i32(vm);
+            if (exec_native_fb(vm, fb_type, inst_off, param_count) != 0) {
+                return -3;
+            }
+            break;
+        }
+        case MPLC_OP_READ_FB_FIELD_DYN: {
+            uint16_t fb_type = read_u16_pc(&pc);
+            uint8_t field = *pc++;
+            uint8_t type = *pc++;
+            int32_t inst_off = pop_i32(vm);
+            uint32_t field_off = mplc_fb_field_offset((mplc_native_fb_t)fb_type, field);
+            if (type == MPLC_TYPE_BOOL) {
+                bool val = false;
+                if (vm->cfg.fb_arena && inst_off >= 0 &&
+                    (uint32_t)inst_off + field_off < vm->cfg.fb_arena_size) {
+                    val = vm->cfg.fb_arena[inst_off + field_off] != 0U;
+                }
+                push_bool(vm, val);
+            } else {
+                int32_t val = 0;
+                if (vm->cfg.fb_arena && inst_off >= 0 &&
+                    (uint32_t)inst_off + field_off + 4U <= vm->cfg.fb_arena_size) {
+                    memcpy(&val, vm->cfg.fb_arena + inst_off + field_off, 4U);
+                }
+                push_i32(vm, val);
             }
             break;
         }

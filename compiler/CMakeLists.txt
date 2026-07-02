@@ -12,6 +12,7 @@ add_library(mplc_compiler STATIC
     semantic/semantic.c
     codegen/codegen.c
     linker/linker.c
+    frontend/st/st_lexer.c
     frontend/st/st_parser.c
     frontend/il/il_parser.c
     frontend/plcopen/plcopen_parser.c

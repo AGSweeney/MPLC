@@ -34,6 +34,156 @@ ir_expr_t *ir_expr_literal_i32(int32_t v)
     return e;
 }
 
+ir_expr_t *ir_expr_literal_typed_i32(int32_t v, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_LITERAL;
+    e->type = type;
+    e->u.lit_i32 = v;
+    return e;
+}
+
+ir_expr_t *ir_expr_literal_i64(int64_t v, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_LITERAL;
+    e->type = type;
+    e->u.lit_i64 = v;
+    return e;
+}
+
+ir_expr_t *ir_expr_literal_r64(double v, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_LITERAL;
+    e->type = type;
+    e->u.lit_r64 = v;
+    return e;
+}
+
+ir_expr_t *ir_expr_literal_str(uint32_t data_offset, uint32_t cap)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_LITERAL;
+    e->type = MPLC_TYPE_STRING;
+    e->str_cap = cap;
+    e->u.var_offset = data_offset;
+    return e;
+}
+
+ir_expr_t *ir_expr_inst_var(uint32_t offset, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_INST_VAR;
+    e->type = type;
+    e->u.var_offset = offset;
+    return e;
+}
+
+ir_expr_t *ir_expr_bit(uint32_t offset, uint8_t bit)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_BIT;
+    e->type = MPLC_TYPE_BOOL;
+    e->u.bit.offset = offset;
+    e->u.bit.bit = bit;
+    return e;
+}
+
+ir_expr_t *ir_expr_conv(ir_expr_t *expr, mplc_type_t src, mplc_type_t dst)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_CONV;
+    e->type = dst;
+    e->left = expr;
+    e->u.conv.src_type = (uint8_t)src;
+    e->u.conv.dst_type = (uint8_t)dst;
+    return e;
+}
+
+ir_expr_t *ir_expr_load_ind(ir_expr_t *addr, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_LOAD_IND;
+    e->type = type;
+    e->left = addr;
+    return e;
+}
+
+ir_expr_t *ir_expr_native_fn(uint16_t fn_id, ir_expr_t **args, int argc, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_NATIVE_FN;
+    e->type = type;
+    e->u.native_fn.fn_id = fn_id;
+    e->u.native_fn.argc = (uint8_t)argc;
+    e->u.native_fn.args = args;
+    return e;
+}
+
+ir_expr_t *ir_expr_inst_base(void)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_INST_BASE;
+    e->type = MPLC_TYPE_DINT;
+    return e;
+}
+
+ir_expr_t *ir_expr_select(ir_expr_t *cond, ir_expr_t *a, ir_expr_t *b, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_SELECT;
+    e->type = type;
+    e->u.select.cond = cond;
+    e->u.select.a = a;
+    e->u.select.b = b;
+    return e;
+}
+
+ir_expr_t *ir_expr_fb_field(mplc_native_fb_t fb, int32_t inst_off, uint8_t field,
+                            mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_FB_FIELD;
+    e->type = type;
+    e->u.fb_field.fb_type = fb;
+    e->u.fb_field.instance_offset = inst_off;
+    e->u.fb_field.field = field;
+    return e;
+}
+
+ir_expr_t *ir_expr_call(uint16_t pou_id, bool is_fb, ir_expr_t *inst_addr,
+                        ir_stmt_t *arg_stores, uint32_t arg_store_count,
+                        ir_stmt_t *out_stores, uint32_t out_store_count,
+                        ir_expr_t *result, mplc_type_t type)
+{
+    ir_expr_t *e = alloc_expr();
+    if (!e) return NULL;
+    e->kind = IR_EXPR_CALL;
+    e->type = type;
+    e->u.call.pou_id = pou_id;
+    e->u.call.is_fb = is_fb;
+    e->u.call.inst_addr = inst_addr;
+    e->u.call.arg_stores = arg_stores;
+    e->u.call.arg_store_count = arg_store_count;
+    e->u.call.out_stores = out_stores;
+    e->u.call.out_store_count = out_store_count;
+    e->u.call.result = result;
+    return e;
+}
+
 ir_expr_t *ir_expr_var(uint32_t offset, mplc_type_t type)
 {
     ir_expr_t *e = alloc_expr();
@@ -110,10 +260,61 @@ void ir_module_init(ir_module_t *mod)
 
 void ir_module_free(ir_module_t *mod)
 {
+    uint32_t i;
     free(mod->pous);
     free(mod->globals);
     free(mod->fb_instances);
+    free(mod->retain_ranges);
+    for (i = 0; i < mod->init_data_count; i++) {
+        free(mod->init_data[i].bytes);
+    }
+    free(mod->init_data);
     memset(mod, 0, sizeof(*mod));
+}
+
+int ir_module_add_retain_range(ir_module_t *mod, uint32_t offset, uint32_t size)
+{
+    ir_retain_range_t *nr;
+    if (!mod || size == 0U) return -1;
+    /* Merge with previous range when contiguous. */
+    if (mod->retain_range_count > 0U) {
+        ir_retain_range_t *last = &mod->retain_ranges[mod->retain_range_count - 1U];
+        if (last->offset + last->size == offset) {
+            last->size += size;
+            return 0;
+        }
+    }
+    nr = (ir_retain_range_t *)realloc(mod->retain_ranges,
+                                      (mod->retain_range_count + 1U) * sizeof(*nr));
+    if (!nr) return -2;
+    mod->retain_ranges = nr;
+    mod->retain_ranges[mod->retain_range_count].offset = offset;
+    mod->retain_ranges[mod->retain_range_count].size = size;
+    mod->retain_range_count++;
+    return 0;
+}
+
+int ir_module_add_init_data(ir_module_t *mod, uint32_t offset,
+                            const uint8_t *bytes, uint32_t size)
+{
+    ir_init_data_t *nd;
+    uint8_t *copy;
+    if (!mod || !bytes || size == 0U) return -1;
+    copy = (uint8_t *)malloc(size);
+    if (!copy) return -2;
+    memcpy(copy, bytes, size);
+    nd = (ir_init_data_t *)realloc(mod->init_data,
+                                   (mod->init_data_count + 1U) * sizeof(*nd));
+    if (!nd) {
+        free(copy);
+        return -2;
+    }
+    mod->init_data = nd;
+    mod->init_data[mod->init_data_count].offset = offset;
+    mod->init_data[mod->init_data_count].size = size;
+    mod->init_data[mod->init_data_count].bytes = copy;
+    mod->init_data_count++;
+    return 0;
 }
 
 int ir_module_add_pou(ir_module_t *mod, const ir_pou_t *pou)

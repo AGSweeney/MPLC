@@ -46,7 +46,8 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
                          const sym_table_t *globals, linker_output_t *out)
 {
     mplc_pkg_header_t hdr;
-    mplc_section_header_t sections[7];
+    mplc_section_header_t sections[8];
+    mplc_retain_range_t *retain_entries = NULL;
     mplc_pou_desc_t *pous = NULL;
     mplc_task_desc_t task;
     mplc_io_entry_t *io_entries = NULL;
@@ -70,7 +71,7 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
 
     hdr.magic = MPLC_MAGIC;
     hdr.abi_version = MPLC_ABI_VERSION;
-    hdr.section_count = 7U;
+    hdr.section_count = 8U;
     hdr.default_cycle_us = mod->default_cycle_us;
     hdr.data_size = globals->data_size;
     hdr.fb_arena_size = mod->fb_arena_size > 0U ? mod->fb_arena_size : 1024U;
@@ -94,6 +95,8 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
     for (i = 0; i < cg->pou_count; i++) {
         pous[i].pou_id = cg->pous[i].pou_id;
         pous[i].kind = (uint8_t)mod->pous[i].kind;
+        pous[i].flags = mod->pous[i].flags;
+        pous[i].data_size = mod->pous[i].instance_size;
         pous[i].code_offset = code_offset_base;
         pous[i].code_size = cg->pous[i].code.size;
         if (append_bytes(&code_blob, &code_size, &code_cap,
@@ -110,6 +113,26 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
         if (!data_blob) {
             free(pous); free(io_entries); free(fb_entries); free(code_blob);
             return -4;
+        }
+        /* Apply initialized data (e.g. string literal pool). */
+        for (i = 0; i < mod->init_data_count; i++) {
+            const ir_init_data_t *init = &mod->init_data[i];
+            if ((size_t)init->offset + init->size <= data_size) {
+                memcpy(data_blob + init->offset, init->bytes, init->size);
+            }
+        }
+    }
+
+    if (mod->retain_range_count > 0U) {
+        retain_entries = (mplc_retain_range_t *)calloc(mod->retain_range_count,
+                                                       sizeof(*retain_entries));
+        if (!retain_entries) {
+            free(pous); free(io_entries); free(fb_entries); free(code_blob); free(data_blob);
+            return -4;
+        }
+        for (i = 0; i < mod->retain_range_count; i++) {
+            retain_entries[i].data_offset = mod->retain_ranges[i].offset;
+            retain_entries[i].size = mod->retain_ranges[i].size;
         }
     }
 
@@ -129,7 +152,14 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
 
     memset(&task, 0, sizeof(task));
     task.period_us = mod->default_cycle_us;
-    task.program_id = cg->pou_count > 0U ? pous[0].pou_id : 0U;
+    task.program_id = 0U;
+    for (i = 0; i < cg->pou_count; i++) {
+        if (mod->pous[i].kind == IR_POU_PROGRAM &&
+            (mod->pous[i].flags & MPLC_POU_FLAG_INIT) == 0U) {
+            task.program_id = pous[i].pou_id;
+            break;
+        }
+    }
 
     section_table_size = (uint32_t)(sizeof(mplc_pkg_header_t) +
                                     hdr.section_count * sizeof(mplc_section_header_t));
@@ -169,6 +199,11 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
     sections[6].type = MPLC_SECTION_SFC;
     sections[6].offset = off;
     sections[6].size = 0U;
+    off = align4_u32(off + sections[6].size);
+
+    sections[7].type = MPLC_SECTION_RETAIN;
+    sections[7].offset = off;
+    sections[7].size = (uint32_t)(mod->retain_range_count * sizeof(mplc_retain_range_t));
 
     if (append_bytes(&image, &image_size, &image_cap, &hdr, sizeof(hdr)) != 0 ||
         append_bytes(&image, &image_size, &image_cap, sections, sizeof(sections)) != 0 ||
@@ -186,8 +221,13 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
         append_bytes(&image, &image_size, &image_cap, fb_entries,
                      mod->fb_instance_count * sizeof(mplc_fb_instance_t)) != 0 ||
         append_zero_pad_to(&image, &image_size, &image_cap, sections[5].offset) != 0 ||
-        append_bytes(&image, &image_size, &image_cap, &task, sizeof(task)) != 0) {
-        free(pous); free(io_entries); free(fb_entries); free(code_blob); free(data_blob); free(image);
+        append_bytes(&image, &image_size, &image_cap, &task, sizeof(task)) != 0 ||
+        append_zero_pad_to(&image, &image_size, &image_cap, sections[7].offset) != 0 ||
+        (retain_entries &&
+         append_bytes(&image, &image_size, &image_cap, retain_entries,
+                      mod->retain_range_count * sizeof(mplc_retain_range_t)) != 0)) {
+        free(pous); free(io_entries); free(fb_entries); free(code_blob);
+        free(data_blob); free(retain_entries); free(image);
         return -5;
     }
 
@@ -199,6 +239,7 @@ int linker_build_package(const ir_module_t *mod, const codegen_module_t *cg,
     free(fb_entries);
     free(code_blob);
     free(data_blob);
+    free(retain_entries);
     return 0;
 }
 
