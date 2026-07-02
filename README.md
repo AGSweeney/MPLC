@@ -4,23 +4,45 @@ MPLC is a host-compiled IEC 61131-3 toolchain and fixed-memory bytecode runtime 
 
 ## Features
 
-- **Languages:** ST (working); IL, LD, FBD, SFC (experimental); PLCopen XML body import
-- **Portable VM:** fixed-memory stack machine with native standard FB dispatch
+- **Structured Text (IEC 61131-3):** full statement set (`IF`/`CASE` with ranges/`FOR`/`WHILE`/`REPEAT`/`EXIT`/`CONTINUE`/`RETURN`), IEC operator precedence incl. `**`, all elementary types (8/16/32/64-bit signed/unsigned integers, bit strings, `REAL`/`LREAL`, `TIME`/`DATE`/`TOD`/`DT`, `STRING`, `CHAR`), derived types (`TYPE`: enumerations, subranges, aliases, arrays, structures), all literal forms (based `2#`/`8#`/`16#`, typed `INT#`, duration `T#1h30m`, date/time, `$`-escaped strings), user `FUNCTION` and `FUNCTION_BLOCK` POUs with formal/non-formal invocation and `EN`/`ENO`, the standard function library (conversions, math, `MIN`/`MAX`/`LIMIT`/`SEL`/`MUX`, shifts/rotates, string functions, time arithmetic), standard FBs (`TON`/`TOF`/`TP`/`CTU`/`CTD`/`CTUD`/`R_TRIG`/`F_TRIG`/`SR`/`RS`) callable from ST, `VAR_INPUT`/`VAR_OUTPUT`/`VAR_IN_OUT`/`VAR_TEMP`/`VAR_GLOBAL`/`VAR_EXTERNAL`, `CONSTANT`, `RETAIN` (persisted via HAL), initial values, and `%I`/`%Q`/`%M` direct addressing
+- **Ladder Diagram:** NO/NC and P/N transition-sensing contacts, normal/negated/set/reset and P/N transition-sensing coils, jumps to labelled rungs, conditional `RETURN`, `EN`/`ENO` block gating, nested input branches, output branches, and the standard FB set
+- **Languages (experimental):** IL, FBD, SFC; PLCopen XML body import
+- **Portable VM:** fixed-memory stack machine (bool/i32/i64/f64 classes) with call frames, native standard-function dispatch, and native standard FB dispatch
 - **HAL boundary:** GPIO/analog/time/retain abstracted per platform
 - **Motion:** PLCopen-inspired motion runtime with native `MC_*` function blocks and portable hardware backends — see [docs/motion-hal.md](docs/motion-hal.md)
 - **Package format:** versioned `.mplc` binary (no dynamic linking on target)
 - **MPLC Studio:** ST editor; Ladder Diagram editor (**early development**); in-process compile, device discovery, HTTP upload/reboot, serial monitor — see [tools/mplc-studio/README.md](tools/mplc-studio/README.md)
 
+Not yet implemented from IEC 61131-3: `WSTRING`/`WCHAR`, `CONFIGURATION`/`RESOURCE`/`TASK` declarations in source (a single cyclic task is emitted), `REF_TO` references, object-oriented extensions (`CLASS`/`METHOD`/`INTERFACE`), namespaces, and full PLCopen TC6 LD interchange geometry. The Studio ladder editor does not yet expose the new LD elements (P/N, negated coils, jumps, EN/ENO); they compile from PLCopen XML.
+
 ## Example (ST)
 
 ```st
-VAR
-    Input  AT %IX0.0 : BOOL;
-    Output AT %QX0.0 : BOOL;
+VAR_GLOBAL
+    StartBtn AT %IX0.0 : BOOL;
+    Motor    AT %QX0.0 : BOOL;
 END_VAR
 
+FUNCTION_BLOCK DebouncedStart
+VAR_INPUT
+    raw : BOOL;
+END_VAR
+VAR
+    t : TON;
+END_VAR
+VAR_OUTPUT
+    stable : BOOL;
+END_VAR
+    t(IN := raw, PT := T#50ms);
+    stable := t.Q;
+END_FUNCTION_BLOCK
+
 PROGRAM Main
-    Output := Input;
+VAR
+    db : DebouncedStart;
+END_VAR
+    db(raw := StartBtn);
+    Motor := db.stable;
 END_PROGRAM
 ```
 
