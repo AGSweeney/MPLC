@@ -93,11 +93,11 @@ static void ton_cycle(mplc_vm_t *vm, void *inst, const int32_t *params)
         fb->start_us = now;
         fb->q = false;
         fb->et_ms = 0;
-    } else if (fb->start_us != 0U) {
+    } else {
         uint64_t elapsed = now - fb->start_us;
         fb->et_ms = (elapsed >= pt_us) ? pt_ms
                                        : (int32_t)(elapsed / 1000ULL);
-        if (pt_us > 0U && elapsed >= pt_us) {
+        if (elapsed >= pt_us) {
             fb->q = true;
         }
     }

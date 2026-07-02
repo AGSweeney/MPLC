@@ -15,6 +15,20 @@ add_test(NAME compiler_st_features COMMAND ${CMAKE_COMMAND}
     -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake
 )
 
+add_test(NAME compiler_st_iec_suite COMMAND ${CMAKE_COMMAND}
+    -D MPLC=$<TARGET_FILE:mplc>
+    -D SRC=${CMAKE_SOURCE_DIR}/tests/compiler/st_iec_suite.st
+    -D OUT=${CMAKE_BINARY_DIR}/tests/st_iec_suite.mplc
+    -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake
+)
+
+add_test(NAME compiler_st_retain COMMAND ${CMAKE_COMMAND}
+    -D MPLC=$<TARGET_FILE:mplc>
+    -D SRC=${CMAKE_SOURCE_DIR}/tests/compiler/st_retain.st
+    -D OUT=${CMAKE_BINARY_DIR}/tests/st_retain.mplc
+    -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake
+)
+
 add_test(NAME compiler_sample_ld COMMAND ${CMAKE_COMMAND}
     -D MPLC=$<TARGET_FILE:mplc>
     -D SRC=${CMAKE_SOURCE_DIR}/tests/compiler/sample_ld.xml

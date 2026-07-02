@@ -140,6 +140,32 @@ target_compile_definitions(test_ld_ton_cold_start PRIVATE
 add_test(NAME ld_ton_cold_start COMMAND test_ld_ton_cold_start)
 set_tests_properties(ld_ton_cold_start PROPERTIES DEPENDS ld_ton_set_reset_compile)
 
+add_executable(test_st_iec_suite test_st_iec_suite.c)
+target_link_libraries(test_st_iec_suite PRIVATE mplc_runtime mplc_hal_generic)
+target_include_directories(test_st_iec_suite PRIVATE
+    ${CMAKE_SOURCE_DIR}/runtime/include
+    ${CMAKE_SOURCE_DIR}/schema
+    ${CMAKE_SOURCE_DIR}/platforms/generic
+)
+target_compile_definitions(test_st_iec_suite PRIVATE
+    TEST_ST_IEC_SUITE_PKG="${CMAKE_BINARY_DIR}/tests/st_iec_suite.mplc")
+
+add_test(NAME st_iec_suite COMMAND test_st_iec_suite)
+set_tests_properties(st_iec_suite PROPERTIES DEPENDS compiler_st_iec_suite)
+
+add_executable(test_st_retain test_st_retain.c)
+target_link_libraries(test_st_retain PRIVATE mplc_runtime mplc_hal_generic)
+target_include_directories(test_st_retain PRIVATE
+    ${CMAKE_SOURCE_DIR}/runtime/include
+    ${CMAKE_SOURCE_DIR}/schema
+    ${CMAKE_SOURCE_DIR}/platforms/generic
+)
+target_compile_definitions(test_st_retain PRIVATE
+    TEST_ST_RETAIN_PKG="${CMAKE_BINARY_DIR}/tests/st_retain.mplc")
+
+add_test(NAME st_retain COMMAND test_st_retain)
+set_tests_properties(st_retain PROPERTIES DEPENDS compiler_st_retain)
+
 add_executable(test_ld_branch_ton_or test_ld_branch_ton_or.c)
 target_link_libraries(test_ld_branch_ton_or PRIVATE mplc_runtime mplc_hal_generic)
 target_include_directories(test_ld_branch_ton_or PRIVATE

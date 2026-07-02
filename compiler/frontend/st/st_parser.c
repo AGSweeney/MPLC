@@ -27,6 +27,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <stdarg.h>
+#include <math.h>
 
 #ifdef _WIN32
 #define strcasecmp _stricmp
@@ -888,7 +889,8 @@ static st_val_t convert_explicit(st_ctx_t *ctx, st_val_t val, mplc_type_t want)
     if (val.is_const) {
         if (type_is_real(src)) {
             if (type_is_real(want)) return val_const_real(ctx, val.cr, want);
-            return val_const_int(ctx, (int64_t)val.cr, want);
+            /* match runtime CONV semantics: round to nearest, ties to even */
+            return val_const_int(ctx, (int64_t)nearbyint(val.cr), want);
         }
         if (type_is_real(want)) return val_const_real(ctx, (double)val.ci, want);
         return val_const_int(ctx, val.ci, want);
