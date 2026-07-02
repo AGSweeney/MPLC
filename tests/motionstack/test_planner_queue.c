@@ -6,6 +6,7 @@
 #include "mplc_motionstack.h"
 #include "port_sim.h"
 #include <stdio.h>
+#include <string.h>
 
 static int run_line(mplc_motionstack_t *stack, mplc_ms_port_sim_ctx_t *sim,
                     int32_t x0, int32_t y0, int32_t x1, int32_t y1)

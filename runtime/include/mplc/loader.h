@@ -33,6 +33,8 @@ typedef struct {
     uint32_t       data_size;
     const mplc_sfc_step_t *sfc_steps;
     uint32_t       sfc_step_count;
+    const mplc_retain_range_t *retain_ranges;
+    uint32_t       retain_range_count;
 } mplc_loaded_pkg_t;
 
 int  mplc_loader_parse(const uint8_t *data, size_t size, mplc_loaded_pkg_t *out);

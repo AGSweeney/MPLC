@@ -5,6 +5,36 @@
 
 #include "mplc_nb_fs.h"
 
+#ifndef MPLC_NETBURNER_NNDK
+
+/* Host build: NetBurner flash filesystem is unavailable; return not-found. */
+extern "C" int mplc_nb_fs_select_root(void) { return -1; }
+
+extern "C" int mplc_nb_fs_write_upload(int source_fd, const char *path, long max_bytes,
+                                       long *written_bytes)
+{
+    (void)source_fd; (void)path; (void)max_bytes;
+    if (written_bytes) { *written_bytes = 0; }
+    return -1;
+}
+
+extern "C" int mplc_nb_fs_read_all(const char *path, uint8_t **buf, size_t *size, long max_bytes)
+{
+    (void)path; (void)max_bytes;
+    if (buf) { *buf = 0; }
+    if (size) { *size = 0; }
+    return -1;
+}
+
+extern "C" int mplc_nb_fs_probe_file(const char *path, long *size_bytes)
+{
+    (void)path;
+    if (size_bytes) { *size_bytes = 0; }
+    return -1;
+}
+
+#else /* MPLC_NETBURNER_NNDK */
+
 #include <file/effsstd.h>
 #include <file/fsf.h>
 #include <iosys.h>
@@ -152,3 +182,5 @@ int mplc_nb_fs_read_all(const char *path, uint8_t **buf, size_t *size, long max_
     *size = nread;
     return 0;
 }
+
+#endif /* MPLC_NETBURNER_NNDK */

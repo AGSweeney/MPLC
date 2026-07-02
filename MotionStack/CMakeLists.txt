@@ -16,6 +16,9 @@ set(MOTIONSTACK_SOURCES
 )
 
 add_library(mplc_motionstack STATIC ${MOTIONSTACK_SOURCES})
+if(UNIX)
+    target_link_libraries(mplc_motionstack PUBLIC m)
+endif()
 target_include_directories(mplc_motionstack
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test

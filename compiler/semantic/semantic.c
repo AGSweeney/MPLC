@@ -9,14 +9,12 @@
 
 static uint32_t type_size(mplc_type_t t)
 {
-    switch (t) {
-    case MPLC_TYPE_BOOL: return 1U;
-    case MPLC_TYPE_DINT:
-    case MPLC_TYPE_INT: return 4U;
-    case MPLC_TYPE_REAL:
-    case MPLC_TYPE_LREAL: return 8U;
-    default: return 4U;
+    uint32_t sz = mplc_type_mem_size(t);
+    if (sz == 0U) {
+        /* STRING: default capacity plus length byte */
+        sz = MPLC_STRING_DEFAULT_LEN + 1U;
     }
+    return sz;
 }
 
 void sym_table_init(sym_table_t *tab)

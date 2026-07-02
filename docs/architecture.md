@@ -2,6 +2,16 @@
 
 MPLC is a portable IEC 61131-3 runtime written in C. A host-side compiler lowers ST, IL, LD, FBD, and SFC sources (via PLCopen XML or native text) into a common IR, then emits portable `.mplc` bytecode executed by a lightweight VM on MCUs and Linux.
 
+## IEC 61131-3 language coverage
+
+**Structured Text** implements the language: all elementary types (BOOL, SINT..LINT, USINT..ULINT, BYTE..LWORD, REAL/LREAL, TIME/DATE/TOD/DT, STRING, CHAR), derived types (enumerations, subranges, aliases, multi-dimensional arrays, structures), all literal forms, IEC operator precedence with `**`, the full statement set (IF/ELSIF, CASE with subranges, FOR/BY, WHILE, REPEAT, EXIT, CONTINUE, RETURN), user FUNCTION and FUNCTION_BLOCK POUs (formal and non-formal invocation, `=>` outputs, EN/ENO on call statements, VAR_IN_OUT copy-in/out), the standard function library (`*_TO_*` conversions, TRUNC, ABS/SQRT/LN/LOG/EXP/trig/ATAN2/EXPT, MIN/MAX/LIMIT/SEL/MUX, SHL/SHR/ROL/ROR, LEN/LEFT/RIGHT/MID/CONCAT/INSERT/DELETE/REPLACE/FIND, date/time arithmetic), the standard FBs, all VAR block kinds, CONSTANT folding, RETAIN persistence, and `%I`/`%Q`/`%M` direct addressing. Frontend: lexer `compiler/frontend/st/st_lexer.c`, parser `compiler/frontend/st/st_parser.c`.
+
+**Ladder Diagram** supports NO/NC contacts, P/N transition-sensing contacts and coils (lowered to hidden R_TRIG/F_TRIG instances), normal/negated/set/reset coils, jumps to labelled rungs, conditional RETURN, EN/ENO block gating, nested input OR branches, output branches, and the standard FB set. Unknown block types and undeclared variables are hard compile errors.
+
+**Memory model:** every variable lives in the single data segment. FUNCTION locals are statically allocated (recursion is rejected, per the standard); FUNCTION_BLOCK instances are data-segment blocks addressed instance-relative inside the FB body (`CALL_FB` sets the instance base register). Variable initializers run in a hidden `__INIT` POU executed once at load; RETAIN ranges are restored after init and saved each cycle through the HAL retain area.
+
+**Not yet implemented:** WSTRING/WCHAR, CONFIGURATION/RESOURCE/TASK source declarations (the linker emits one cyclic task bound to the first PROGRAM), REF_TO, OOP extensions, namespaces, and full PLCopen TC6 LD interchange geometry.
+
 ## Layers
 
 1. **Compiler frontends** — language parsers produce typed IR (`compiler/common/ir.h`).

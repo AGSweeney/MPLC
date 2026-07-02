@@ -112,5 +112,11 @@ int mplc_loader_parse(const uint8_t *data, size_t size, mplc_loaded_pkg_t *out)
         out->sfc_step_count = sec_size / (uint32_t)sizeof(mplc_sfc_step_t);
     }
 
+    out->retain_ranges = (const mplc_retain_range_t *)section_data(
+        data, sections, section_count, MPLC_SECTION_RETAIN, &sec_size);
+    if (out->retain_ranges && sec_size >= sizeof(mplc_retain_range_t)) {
+        out->retain_range_count = sec_size / (uint32_t)sizeof(mplc_retain_range_t);
+    }
+
     return 0;
 }

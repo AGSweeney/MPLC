@@ -43,7 +43,15 @@ target_include_directories(test_motion PRIVATE
 
 add_test(NAME motion COMMAND test_motion)
 
-add_test(NAME dips_to_leds_package COMMAND test_dips_to_leds_package)
+add_test(NAME dips_to_leds_package_compile COMMAND ${CMAKE_COMMAND}
+    -D MPLC=$<TARGET_FILE:mplc>
+    -D SRC=${CMAKE_SOURCE_DIR}/platforms/netburner/mod54415/mod_dev70_dips_to_leds.st
+    -D OUT=${CMAKE_BINARY_DIR}/tests/mod_dev70_dips_to_leds.mplc
+    -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake
+)
+add_test(NAME dips_to_leds_package COMMAND test_dips_to_leds_package
+    ${CMAKE_BINARY_DIR}/tests/mod_dev70_dips_to_leds.mplc)
+set_tests_properties(dips_to_leds_package PROPERTIES DEPENDS dips_to_leds_package_compile)
 
 add_executable(test_ld_led8_package test_ld_led8_package.c)
 target_link_libraries(test_ld_led8_package PRIVATE mplc_runtime mplc_hal_generic)
@@ -131,6 +139,59 @@ target_compile_definitions(test_ld_ton_cold_start PRIVATE
 
 add_test(NAME ld_ton_cold_start COMMAND test_ld_ton_cold_start)
 set_tests_properties(ld_ton_cold_start PROPERTIES DEPENDS ld_ton_set_reset_compile)
+
+function(mplc_add_ld_runtime_test target src pkg_var sample)
+    add_executable(${target} ${src})
+    target_link_libraries(${target} PRIVATE mplc_runtime mplc_hal_generic)
+    target_include_directories(${target} PRIVATE
+        ${CMAKE_SOURCE_DIR}/runtime/include
+        ${CMAKE_SOURCE_DIR}/schema
+        ${CMAKE_SOURCE_DIR}/platforms/generic
+    )
+    target_compile_definitions(${target} PRIVATE
+        ${pkg_var}="${CMAKE_BINARY_DIR}/tests/${sample}.mplc")
+    add_test(NAME ${target}_compile COMMAND ${CMAKE_COMMAND}
+        -D MPLC=$<TARGET_FILE:mplc>
+        -D SRC=${CMAKE_SOURCE_DIR}/tests/compiler/${sample}.xml
+        -D OUT=${CMAKE_BINARY_DIR}/tests/${sample}.mplc
+        -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake
+    )
+    add_test(NAME ${target} COMMAND ${target})
+    set_tests_properties(${target} PROPERTIES DEPENDS ${target}_compile)
+endfunction()
+
+mplc_add_ld_runtime_test(test_ld_pn_edge test_ld_pn_edge.c
+    TEST_LD_PN_EDGE_PKG sample_ld_pn_edge)
+mplc_add_ld_runtime_test(test_ld_jump test_ld_jump.c
+    TEST_LD_JUMP_PKG sample_ld_jump)
+mplc_add_ld_runtime_test(test_ld_en_eno test_ld_en_eno.c
+    TEST_LD_EN_ENO_PKG sample_ld_en_eno)
+
+add_executable(test_st_iec_suite test_st_iec_suite.c)
+target_link_libraries(test_st_iec_suite PRIVATE mplc_runtime mplc_hal_generic)
+target_include_directories(test_st_iec_suite PRIVATE
+    ${CMAKE_SOURCE_DIR}/runtime/include
+    ${CMAKE_SOURCE_DIR}/schema
+    ${CMAKE_SOURCE_DIR}/platforms/generic
+)
+target_compile_definitions(test_st_iec_suite PRIVATE
+    TEST_ST_IEC_SUITE_PKG="${CMAKE_BINARY_DIR}/tests/st_iec_suite.mplc")
+
+add_test(NAME st_iec_suite COMMAND test_st_iec_suite)
+set_tests_properties(st_iec_suite PROPERTIES DEPENDS compiler_st_iec_suite)
+
+add_executable(test_st_retain test_st_retain.c)
+target_link_libraries(test_st_retain PRIVATE mplc_runtime mplc_hal_generic)
+target_include_directories(test_st_retain PRIVATE
+    ${CMAKE_SOURCE_DIR}/runtime/include
+    ${CMAKE_SOURCE_DIR}/schema
+    ${CMAKE_SOURCE_DIR}/platforms/generic
+)
+target_compile_definitions(test_st_retain PRIVATE
+    TEST_ST_RETAIN_PKG="${CMAKE_BINARY_DIR}/tests/st_retain.mplc")
+
+add_test(NAME st_retain COMMAND test_st_retain)
+set_tests_properties(st_retain PROPERTIES DEPENDS compiler_st_retain)
 
 add_executable(test_ld_branch_ton_or test_ld_branch_ton_or.c)
 target_link_libraries(test_ld_branch_ton_or PRIVATE mplc_runtime mplc_hal_generic)

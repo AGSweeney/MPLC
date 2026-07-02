@@ -8,6 +8,7 @@
 #include "../platforms/generic/mplc_hal_generic_test.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int load_file(const char *path, uint8_t **buf, size_t *size)
 {
@@ -44,15 +45,15 @@ static int load_file(const char *path, uint8_t **buf, size_t *size)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     mplc_runtime_t *rt = NULL;
     mplc_runtime_config_t cfg;
     uint8_t *pkg = NULL;
     size_t pkg_size = 0U;
     uint16_t ch;
-    const char *path =
-        "D:/MPLC/platforms/netburner/mod54415/nb_project/mod_dev70_dips_to_leds.mplc";
+    const char *path = (argc > 1) ? argv[1]
+        : "D:/MPLC/platforms/netburner/mod54415/nb_project/mod_dev70_dips_to_leds.mplc";
 
     if (load_file(path, &pkg, &pkg_size) != 0) {
         fprintf(stderr, "failed to read %s\n", path);

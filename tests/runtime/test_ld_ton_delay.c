@@ -10,6 +10,7 @@
 #include "../platforms/generic/mplc_hal_generic_test.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifndef TEST_LD_TON_PKG
 #define TEST_LD_TON_PKG "sample_ld_ton.mplc"

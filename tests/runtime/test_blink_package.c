@@ -8,6 +8,7 @@
 #include "../platforms/generic/mplc_hal_generic_test.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int load_file(const char *path, uint8_t **buf, size_t *size)
 {

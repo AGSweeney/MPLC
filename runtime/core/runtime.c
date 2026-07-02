@@ -37,10 +37,93 @@ static int runtime_cycle(void *ctx, uint16_t program_id)
     for (i = 0; i < rt->pkg.pou_count; i++) {
         const mplc_pou_desc_t *pou = &rt->pkg.pous[i];
         uint16_t pou_id = MPLC_LE16(pou->pou_id);
+        if ((pou->flags & MPLC_POU_FLAG_INIT) != 0U) {
+            continue;
+        }
         if (pou_id == program_id || (program_id == 0U && pou->kind == MPLC_POU_PROGRAM)) {
             return mplc_vm_run_pou(rt->vm, pou_id,
                                    MPLC_LE32(pou->code_offset),
                                    MPLC_LE32(pou->code_size));
+        }
+    }
+    return 0;
+}
+
+#define MPLC_RETAIN_MAGIC 0x4E54524DU /* 'MRTN' */
+
+static uint32_t retain_total_size(const mplc_runtime_t *rt)
+{
+    uint32_t total = 0U;
+    uint32_t i;
+    for (i = 0; i < rt->pkg.retain_range_count; i++) {
+        total += MPLC_LE32(rt->pkg.retain_ranges[i].size);
+    }
+    return total;
+}
+
+static void runtime_retain_restore(mplc_runtime_t *rt)
+{
+    uint32_t hdr[2];
+    uint32_t pos = sizeof(hdr);
+    uint32_t i;
+
+    if (rt->pkg.retain_range_count == 0U || !rt->data_segment) {
+        return;
+    }
+    if (mplc_hal_retain_read(0U, hdr, sizeof(hdr)) != 0) {
+        return;
+    }
+    if (hdr[0] != MPLC_RETAIN_MAGIC || hdr[1] != retain_total_size(rt)) {
+        return; /* cold start or layout change: keep initial values */
+    }
+    for (i = 0; i < rt->pkg.retain_range_count; i++) {
+        uint32_t off = MPLC_LE32(rt->pkg.retain_ranges[i].data_offset);
+        uint32_t sz = MPLC_LE32(rt->pkg.retain_ranges[i].size);
+        if ((size_t)off + sz <= rt->data_segment_size) {
+            mplc_hal_retain_read(pos, rt->data_segment + off, sz);
+        }
+        pos += sz;
+    }
+}
+
+int mplc_runtime_retain_save(mplc_runtime_t *rt)
+{
+    uint32_t hdr[2];
+    uint32_t pos = sizeof(hdr);
+    uint32_t i;
+
+    if (!rt || rt->pkg.retain_range_count == 0U || !rt->data_segment) {
+        return 0;
+    }
+    hdr[0] = MPLC_RETAIN_MAGIC;
+    hdr[1] = retain_total_size(rt);
+    if (mplc_hal_retain_write(0U, hdr, sizeof(hdr)) != 0) {
+        return -1;
+    }
+    for (i = 0; i < rt->pkg.retain_range_count; i++) {
+        uint32_t off = MPLC_LE32(rt->pkg.retain_ranges[i].data_offset);
+        uint32_t sz = MPLC_LE32(rt->pkg.retain_ranges[i].size);
+        if ((size_t)off + sz <= rt->data_segment_size) {
+            if (mplc_hal_retain_write(pos, rt->data_segment + off, sz) != 0) {
+                return -1;
+            }
+        }
+        pos += sz;
+    }
+    return 0;
+}
+
+static int runtime_run_init_pous(mplc_runtime_t *rt)
+{
+    uint32_t i;
+    for (i = 0; i < rt->pkg.pou_count; i++) {
+        const mplc_pou_desc_t *pou = &rt->pkg.pous[i];
+        if ((pou->flags & MPLC_POU_FLAG_INIT) != 0U) {
+            if (mplc_vm_run_pou(rt->vm, MPLC_LE16(pou->pou_id),
+                                MPLC_LE32(pou->code_offset),
+                                MPLC_LE32(pou->code_size)) != 0) {
+                return -1;
+            }
         }
     }
     return 0;
@@ -140,12 +223,19 @@ int mplc_runtime_load_package(mplc_runtime_t *rt, const uint8_t *data, size_t si
     vm_cfg.io_count = rt->pkg.io_count;
     vm_cfg.fb_instances = rt->pkg.fb_instances;
     vm_cfg.fb_count = rt->pkg.fb_count;
+    vm_cfg.pous = rt->pkg.pous;
+    vm_cfg.pou_count = rt->pkg.pou_count;
     vm_cfg.max_stack_depth = rt->pkg.header ? MPLC_LE32(rt->pkg.header->max_stack_depth)
                                             : MPLC_MAX_STACK_DEPTH;
 
     if (mplc_vm_create(&rt->vm, &vm_cfg) != 0) {
         return -3;
     }
+
+    if (runtime_run_init_pous(rt) != 0) {
+        return -6;
+    }
+    runtime_retain_restore(rt);
 
     mplc_io_init(&rt->io_ctx, rt->pkg.io_map, rt->pkg.io_count, rt->data_segment, rt->pkg.data_size);
 
@@ -171,10 +261,15 @@ int mplc_runtime_load_package(mplc_runtime_t *rt, const uint8_t *data, size_t si
 
 int mplc_runtime_run_cycle(mplc_runtime_t *rt)
 {
+    int rc;
     if (!rt || !rt->scheduler) {
         return -1;
     }
-    return mplc_scheduler_run_once(rt->scheduler);
+    rc = mplc_scheduler_run_once(rt->scheduler);
+    if (rc == 0 && rt->pkg.retain_range_count > 0U) {
+        mplc_runtime_retain_save(rt);
+    }
+    return rc;
 }
 
 int mplc_runtime_run(mplc_runtime_t *rt, uint32_t max_cycles)
@@ -217,4 +312,65 @@ void mplc_runtime_set_i32(mplc_runtime_t *rt, uint32_t offset, int32_t value)
         return;
     }
     memcpy(rt->data_segment + offset, &value, sizeof(value));
+}
+
+int64_t mplc_runtime_get_i64(mplc_runtime_t *rt, uint32_t offset)
+{
+    int64_t v = 0;
+    if (!rt || !rt->data_segment || offset + sizeof(int64_t) > rt->pkg.data_size) {
+        return 0;
+    }
+    memcpy(&v, rt->data_segment + offset, sizeof(v));
+    return v;
+}
+
+void mplc_runtime_set_i64(mplc_runtime_t *rt, uint32_t offset, int64_t value)
+{
+    if (!rt || !rt->data_segment || offset + sizeof(int64_t) > rt->pkg.data_size) {
+        return;
+    }
+    memcpy(rt->data_segment + offset, &value, sizeof(value));
+}
+
+double mplc_runtime_get_lreal(mplc_runtime_t *rt, uint32_t offset)
+{
+    double v = 0.0;
+    if (!rt || !rt->data_segment || offset + sizeof(double) > rt->pkg.data_size) {
+        return 0.0;
+    }
+    memcpy(&v, rt->data_segment + offset, sizeof(v));
+    return v;
+}
+
+float mplc_runtime_get_real(mplc_runtime_t *rt, uint32_t offset)
+{
+    float v = 0.0f;
+    if (!rt || !rt->data_segment || offset + sizeof(float) > rt->pkg.data_size) {
+        return 0.0f;
+    }
+    memcpy(&v, rt->data_segment + offset, sizeof(v));
+    return v;
+}
+
+uint32_t mplc_runtime_get_string(mplc_runtime_t *rt, uint32_t offset,
+                                 char *buf, uint32_t buf_size)
+{
+    uint32_t len;
+    if (!rt || !rt->data_segment || !buf || buf_size == 0U ||
+        offset >= rt->pkg.data_size) {
+        if (buf && buf_size > 0U) {
+            buf[0] = '\0';
+        }
+        return 0U;
+    }
+    len = rt->data_segment[offset];
+    if (offset + 1U + len > rt->pkg.data_size) {
+        len = (uint32_t)(rt->pkg.data_size - offset - 1U);
+    }
+    if (len >= buf_size) {
+        len = buf_size - 1U;
+    }
+    memcpy(buf, rt->data_segment + offset + 1U, len);
+    buf[len] = '\0';
+    return len;
 }

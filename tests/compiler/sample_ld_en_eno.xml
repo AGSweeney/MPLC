@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <contentHeader name="EnEnoTest"/>
+  <body>
+    <LD>
+      <varDeclaration name="Enable" type="BOOL" address="%IX0.0"/>
+      <varDeclaration name="CountSw" type="BOOL" address="%IX0.1"/>
+      <varDeclaration name="EnoFlag" type="BOOL" address="%QX0.1"/>
+      <varDeclaration name="Led1" type="BOOL" address="%QX0.0"/>
+      <!-- CTU counts CountSw edges only while Enable (EN) is on -->
+      <rung localId="1">
+        <contact localId="1" variable="CountSw" row="0" col="1"/>
+        <block typeName="CTU" localId="2" row="0" col="2">
+          <variable formalParameter="EN" variable="Enable"/>
+          <variable formalParameter="ENO" variable="EnoFlag"/>
+          <variable formalParameter="PV" literal="2"/>
+          <variable formalParameter="R" literal="FALSE"/>
+        </block>
+        <coil localId="3" variable="Led1" row="0" col="3"/>
+        <connection fromLocalId="1" toLocalId="2"/>
+        <connection fromLocalId="2" toLocalId="3"/>
+      </rung>
+    </LD>
+  </body>
+</project>
