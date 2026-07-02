@@ -23,6 +23,10 @@ target_include_directories(mplc_runtime PUBLIC
     ${MPLC_REPO_ROOT}/hal/include
 )
 
+if(UNIX)
+    target_link_libraries(mplc_runtime PUBLIC m)
+endif()
+
 if(MSVC)
     target_compile_options(mplc_runtime PRIVATE /W4)
 else()

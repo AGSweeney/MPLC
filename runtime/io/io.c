@@ -22,12 +22,45 @@ static void read_channel(const mplc_io_entry_t *entry, uint8_t *data, size_t dat
         }
         break;
     }
-    case MPLC_TYPE_REAL:
-    case MPLC_TYPE_LREAL: {
+    case MPLC_TYPE_REAL: {
         float val = 0.0f;
         mplc_hal_analog_read(index, &val);
         if (data_offset + sizeof(float) <= data_size) {
             memcpy(data + data_offset, &val, sizeof(float));
+        }
+        break;
+    }
+    case MPLC_TYPE_LREAL: {
+        float val = 0.0f;
+        double dval;
+        mplc_hal_analog_read(index, &val);
+        dval = (double)val;
+        if (data_offset + sizeof(double) <= data_size) {
+            memcpy(data + data_offset, &dval, sizeof(double));
+        }
+        break;
+    }
+    case MPLC_TYPE_INT:
+    case MPLC_TYPE_UINT:
+    case MPLC_TYPE_WORD: {
+        float val = 0.0f;
+        int16_t ival;
+        mplc_hal_analog_read(index, &val);
+        ival = (int16_t)val;
+        if (data_offset + sizeof(int16_t) <= data_size) {
+            memcpy(data + data_offset, &ival, sizeof(int16_t));
+        }
+        break;
+    }
+    case MPLC_TYPE_DINT:
+    case MPLC_TYPE_UDINT:
+    case MPLC_TYPE_DWORD: {
+        float val = 0.0f;
+        int32_t ival;
+        mplc_hal_analog_read(index, &val);
+        ival = (int32_t)val;
+        if (data_offset + sizeof(int32_t) <= data_size) {
+            memcpy(data + data_offset, &ival, sizeof(int32_t));
         }
         break;
     }
@@ -49,12 +82,39 @@ static void write_channel(const mplc_io_entry_t *entry, const uint8_t *data, siz
         }
         break;
     }
-    case MPLC_TYPE_REAL:
-    case MPLC_TYPE_LREAL: {
+    case MPLC_TYPE_REAL: {
         if (data_offset + sizeof(float) <= data_size) {
             float val = 0.0f;
             memcpy(&val, data + data_offset, sizeof(float));
             mplc_hal_analog_write(index, val);
+        }
+        break;
+    }
+    case MPLC_TYPE_LREAL: {
+        if (data_offset + sizeof(double) <= data_size) {
+            double val = 0.0;
+            memcpy(&val, data + data_offset, sizeof(double));
+            mplc_hal_analog_write(index, (float)val);
+        }
+        break;
+    }
+    case MPLC_TYPE_INT:
+    case MPLC_TYPE_UINT:
+    case MPLC_TYPE_WORD: {
+        if (data_offset + sizeof(int16_t) <= data_size) {
+            int16_t val = 0;
+            memcpy(&val, data + data_offset, sizeof(int16_t));
+            mplc_hal_analog_write(index, (float)val);
+        }
+        break;
+    }
+    case MPLC_TYPE_DINT:
+    case MPLC_TYPE_UDINT:
+    case MPLC_TYPE_DWORD: {
+        if (data_offset + sizeof(int32_t) <= data_size) {
+            int32_t val = 0;
+            memcpy(&val, data + data_offset, sizeof(int32_t));
+            mplc_hal_analog_write(index, (float)val);
         }
         break;
     }

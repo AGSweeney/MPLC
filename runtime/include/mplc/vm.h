@@ -28,6 +28,8 @@ typedef struct {
     uint32_t       io_count;
     const mplc_fb_instance_t *fb_instances;
     uint32_t       fb_count;
+    const mplc_pou_desc_t *pous;
+    uint32_t       pou_count;
     uint32_t       max_stack_depth;
 } mplc_vm_config_t;
 

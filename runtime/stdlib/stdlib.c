@@ -13,12 +13,14 @@ typedef struct {
     bool     in_prev;
     uint64_t start_us;
     bool     q;
+    int32_t  et_ms;
 } mplc_fb_ton_t;
 
 typedef struct {
     bool     in_prev;
     uint64_t start_us;
     bool     q;
+    int32_t  et_ms;
 } mplc_fb_tof_t;
 
 typedef struct {
@@ -26,6 +28,7 @@ typedef struct {
     uint64_t start_us;
     bool     q;
     bool     active;
+    int32_t  et_ms;
 } mplc_fb_tp_t;
 
 typedef struct {
@@ -82,15 +85,21 @@ static void ton_cycle(mplc_vm_t *vm, void *inst, const int32_t *params)
         fb->q = false;
         fb->in_prev = false;
         fb->start_us = 0U;
+        fb->et_ms = 0;
         return;
     }
 
     if (!fb->in_prev) {
         fb->start_us = now;
         fb->q = false;
-    } else if (pt_us > 0U && fb->start_us != 0U &&
-               (now - fb->start_us) >= pt_us) {
-        fb->q = true;
+        fb->et_ms = 0;
+    } else if (fb->start_us != 0U) {
+        uint64_t elapsed = now - fb->start_us;
+        fb->et_ms = (elapsed >= pt_us) ? pt_ms
+                                       : (int32_t)(elapsed / 1000ULL);
+        if (pt_us > 0U && elapsed >= pt_us) {
+            fb->q = true;
+        }
     }
 
     fb->in_prev = in;
@@ -108,10 +117,18 @@ static void tof_cycle(mplc_vm_t *vm, void *inst, const int32_t *params)
     if (in) {
         fb->q = true;
         fb->start_us = now;
+        fb->et_ms = 0;
     } else if (fb->in_prev) {
         fb->start_us = now;
-    } else if ((now - fb->start_us) >= (uint64_t)pt_ms * 1000ULL) {
-        fb->q = false;
+        fb->et_ms = 0;
+    } else {
+        uint64_t elapsed = now - fb->start_us;
+        if (elapsed >= (uint64_t)pt_ms * 1000ULL) {
+            fb->q = false;
+            fb->et_ms = pt_ms;
+        } else {
+            fb->et_ms = (int32_t)(elapsed / 1000ULL);
+        }
     }
     fb->in_prev = in;
 }
@@ -129,10 +146,19 @@ static void tp_cycle(mplc_vm_t *vm, void *inst, const int32_t *params)
         fb->active = true;
         fb->start_us = now;
         fb->q = true;
+        fb->et_ms = 0;
     }
-    if (fb->active && (now - fb->start_us) >= (uint64_t)pt_ms * 1000ULL) {
-        fb->active = false;
-        fb->q = false;
+    if (fb->active) {
+        uint64_t elapsed = now - fb->start_us;
+        if (elapsed >= (uint64_t)pt_ms * 1000ULL) {
+            fb->active = false;
+            fb->q = false;
+            fb->et_ms = pt_ms;
+        } else {
+            fb->et_ms = (int32_t)(elapsed / 1000ULL);
+        }
+    } else if (!in) {
+        fb->et_ms = 0;
     }
     fb->in_prev = in;
 }
@@ -312,6 +338,41 @@ uint32_t mplc_fb_bool_output_offset(mplc_native_fb_t type, uint32_t output_index
     case MPLC_FB_CTUD:
         return output_index == 0U ? (uint32_t)offsetof(mplc_fb_ctud_t, qu)
                                     : (uint32_t)offsetof(mplc_fb_ctud_t, qd);
+    case MPLC_FB_SR:
+    case MPLC_FB_RS:
+        return (uint32_t)offsetof(mplc_fb_sr_t, q1);
+    default:
+        return 0U;
+    }
+}
+
+uint32_t mplc_fb_field_offset(mplc_native_fb_t type, uint32_t field)
+{
+    switch (type) {
+    case MPLC_FB_TON:
+        return field == MPLC_FB_FIELD_NUM ? (uint32_t)offsetof(mplc_fb_ton_t, et_ms)
+                                          : (uint32_t)offsetof(mplc_fb_ton_t, q);
+    case MPLC_FB_TOF:
+        return field == MPLC_FB_FIELD_NUM ? (uint32_t)offsetof(mplc_fb_tof_t, et_ms)
+                                          : (uint32_t)offsetof(mplc_fb_tof_t, q);
+    case MPLC_FB_TP:
+        return field == MPLC_FB_FIELD_NUM ? (uint32_t)offsetof(mplc_fb_tp_t, et_ms)
+                                          : (uint32_t)offsetof(mplc_fb_tp_t, q);
+    case MPLC_FB_CTU:
+        return field == MPLC_FB_FIELD_NUM ? (uint32_t)offsetof(mplc_fb_ctu_t, cv)
+                                          : (uint32_t)offsetof(mplc_fb_ctu_t, q);
+    case MPLC_FB_CTD:
+        return field == MPLC_FB_FIELD_NUM ? (uint32_t)offsetof(mplc_fb_ctd_t, cv)
+                                          : (uint32_t)offsetof(mplc_fb_ctd_t, q);
+    case MPLC_FB_CTUD:
+        if (field == MPLC_FB_FIELD_NUM) {
+            return (uint32_t)offsetof(mplc_fb_ctud_t, cv);
+        }
+        return field == MPLC_FB_FIELD_Q2 ? (uint32_t)offsetof(mplc_fb_ctud_t, qd)
+                                         : (uint32_t)offsetof(mplc_fb_ctud_t, qu);
+    case MPLC_FB_R_TRIG:
+    case MPLC_FB_F_TRIG:
+        return (uint32_t)offsetof(mplc_fb_trig_t, q);
     case MPLC_FB_SR:
     case MPLC_FB_RS:
         return (uint32_t)offsetof(mplc_fb_sr_t, q1);

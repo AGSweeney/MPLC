@@ -37,6 +37,16 @@ bool mplc_runtime_get_bool(mplc_runtime_t *rt, uint32_t offset);
 void mplc_runtime_set_bool(mplc_runtime_t *rt, uint32_t offset, bool value);
 int32_t mplc_runtime_get_i32(mplc_runtime_t *rt, uint32_t offset);
 void mplc_runtime_set_i32(mplc_runtime_t *rt, uint32_t offset, int32_t value);
+int64_t mplc_runtime_get_i64(mplc_runtime_t *rt, uint32_t offset);
+void mplc_runtime_set_i64(mplc_runtime_t *rt, uint32_t offset, int64_t value);
+double mplc_runtime_get_lreal(mplc_runtime_t *rt, uint32_t offset);
+float  mplc_runtime_get_real(mplc_runtime_t *rt, uint32_t offset);
+/* Copy STRING var ([len][bytes]) at offset into buf as NUL-terminated C string. */
+uint32_t mplc_runtime_get_string(mplc_runtime_t *rt, uint32_t offset,
+                                 char *buf, uint32_t buf_size);
+
+/* Persist RETAIN-marked data ranges via the HAL retain area. */
+int mplc_runtime_retain_save(mplc_runtime_t *rt);
 
 #ifdef __cplusplus
 }
