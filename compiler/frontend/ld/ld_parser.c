@@ -10,13 +10,18 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <stdarg.h>
 
 #define LD_MAX_PINS 8U
 
+/* Note: output-side elements (coil, jump, return) are ordered last so
+ * that `kind >= LD_ELEM_COIL` means "rung output element". */
 typedef enum {
     LD_ELEM_CONTACT = 0,
+    LD_ELEM_BLOCK,
     LD_ELEM_COIL,
-    LD_ELEM_BLOCK
+    LD_ELEM_JUMP,
+    LD_ELEM_RETURN
 } ld_elem_kind_t;
 
 typedef enum {
@@ -24,6 +29,12 @@ typedef enum {
     LD_COIL_SET,
     LD_COIL_RESET
 } ld_coil_kind_t;
+
+typedef enum {
+    LD_EDGE_NONE = 0,
+    LD_EDGE_RISING,
+    LD_EDGE_FALLING
+} ld_edge_t;
 
 typedef struct {
     char formal[32];
@@ -37,13 +48,16 @@ typedef struct {
     char          variable[64];
     int           negated;
     ld_coil_kind_t coil_kind;
+    ld_edge_t     edge;
     char          type_name[32];
+    char          jump_label[64];
     int           rung_index;
     int           row;
     int           col;
     ld_pin_t      pins[LD_MAX_PINS];
     int           pin_count;
     int32_t       instance_offset;
+    int32_t       trig_instance_offset; /* hidden R/F_TRIG for edge elements */
 } ld_element_t;
 
 typedef struct {
@@ -71,12 +85,35 @@ typedef struct {
     int              output_branch_fork_col;
     ld_input_branch_region_t input_branch_regions[LD_MAX_INPUT_BRANCH_REGIONS];
     int              input_branch_region_count;
+    char             label[64]; /* jump target name for this rung */
 } ld_rung_t;
+
+#define LD_MAX_LABELS 64
 
 typedef struct {
     ld_rung_t *rungs;
     uint32_t   rung_count;
+    char       label_names[LD_MAX_LABELS][64];
+    uint32_t   label_count;
 } ld_program_t;
+
+/* Diagnostics context for the current parse (compiler is single-threaded). */
+static diag_ctx_t *g_ld_diag;
+static const char *g_ld_file;
+static int         g_ld_error;
+
+static void ld_error(const char *fmt, ...)
+{
+    char msg[256];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+    if (g_ld_diag) {
+        diag_emit(g_ld_diag, DIAG_ERROR, g_ld_file ? g_ld_file : "<ld>", 0, "%s", msg);
+    }
+    g_ld_error = 1;
+}
 
 typedef struct {
     const char *formal;
@@ -169,6 +206,8 @@ static ir_expr_t *ld_var_expr(sym_table_t *globals, const char *name)
         }
         return ir_expr_var(sym->offset, sym->type);
     }
+    ld_error("Unknown variable '%s' (declare it in the variable table)",
+             name && name[0] ? name : "<empty>");
     return ir_expr_var(0, MPLC_TYPE_BOOL);
 }
 
@@ -312,6 +351,19 @@ static const char *ld_find_tag_end(const char *tag_start)
     return close ? close + 1 : tag_start;
 }
 
+static ld_edge_t ld_edge_from_attr(const char *tag)
+{
+    char value[16];
+    ld_attr_str(tag, "edge", value, sizeof(value));
+    if (strcmp(value, "rising") == 0 || strcmp(value, "P") == 0) {
+        return LD_EDGE_RISING;
+    }
+    if (strcmp(value, "falling") == 0 || strcmp(value, "N") == 0) {
+        return LD_EDGE_FALLING;
+    }
+    return LD_EDGE_NONE;
+}
+
 static void ld_parse_element_tag(const char *tag, int rung_index, ld_rung_t *rung)
 {
     ld_element_t element;
@@ -320,11 +372,14 @@ static void ld_parse_element_tag(const char *tag, int rung_index, ld_rung_t *run
     element.row = ld_attr_int(tag, "row", 0);
     element.col = ld_attr_int(tag, "col", 0);
     element.local_id = ld_attr_int(tag, "localId", 0);
+    element.instance_offset = -1;
+    element.trig_instance_offset = -1;
 
     if (strncmp(tag, "<contact", 8) == 0) {
         element.kind = LD_ELEM_CONTACT;
         ld_attr_str(tag, "variable", element.variable, sizeof(element.variable));
         element.negated = ld_attr_bool(tag, "negated");
+        element.edge = ld_edge_from_attr(tag);
         if (element.local_id == 0) {
             element.local_id = (int)rung->element_count + 1;
         }
@@ -333,6 +388,8 @@ static void ld_parse_element_tag(const char *tag, int rung_index, ld_rung_t *run
         element.kind = LD_ELEM_COIL;
         ld_attr_str(tag, "variable", element.variable, sizeof(element.variable));
         element.coil_kind = ld_coil_kind_from_attr(tag);
+        element.negated = ld_attr_bool(tag, "negated");
+        element.edge = ld_edge_from_attr(tag);
         if (element.local_id == 0) {
             element.local_id = (int)rung->element_count + 1;
         }
@@ -340,6 +397,19 @@ static void ld_parse_element_tag(const char *tag, int rung_index, ld_rung_t *run
     } else if (strncmp(tag, "<block", 6) == 0) {
         element.kind = LD_ELEM_BLOCK;
         ld_attr_str(tag, "typeName", element.type_name, sizeof(element.type_name));
+        if (element.local_id == 0) {
+            element.local_id = (int)rung->element_count + 1;
+        }
+        ld_push_element(rung, &element);
+    } else if (strncmp(tag, "<jump", 5) == 0) {
+        element.kind = LD_ELEM_JUMP;
+        ld_attr_str(tag, "label", element.jump_label, sizeof(element.jump_label));
+        if (element.local_id == 0) {
+            element.local_id = (int)rung->element_count + 1;
+        }
+        ld_push_element(rung, &element);
+    } else if (strncmp(tag, "<return", 7) == 0) {
+        element.kind = LD_ELEM_RETURN;
         if (element.local_id == 0) {
             element.local_id = (int)rung->element_count + 1;
         }
@@ -462,7 +532,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
     }
 
     for (i = 0; i < rung->element_count; i++) {
-        if (rung->elements[i].kind == LD_ELEM_COIL) {
+        if (rung->elements[i].kind >= LD_ELEM_COIL) {
             if (coil_count < 16) {
                 coils[coil_count++] = &rung->elements[i];
             }
@@ -476,7 +546,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
         output_fork_col = rung->output_branch_fork_col;
         if (output_fork_col <= 0) {
             for (i = 0; i < rung->element_count; i++) {
-                if (rung->elements[i].row == 0 && rung->elements[i].kind != LD_ELEM_COIL &&
+                if (rung->elements[i].row == 0 && rung->elements[i].kind < LD_ELEM_COIL &&
                     rung->elements[i].col < min_coil_col && rung->elements[i].col > max_shared_col) {
                     max_shared_col = rung->elements[i].col;
                 }
@@ -485,7 +555,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
         }
 
         for (i = 0; i < rung->element_count; i++) {
-            if (rung->elements[i].row == 0 && rung->elements[i].kind != LD_ELEM_COIL &&
+            if (rung->elements[i].row == 0 && rung->elements[i].kind < LD_ELEM_COIL &&
                 rung->elements[i].col < output_fork_col && prefix_count < 32) {
                 prefix[prefix_count++] = &rung->elements[i];
             }
@@ -517,7 +587,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
 
             for (j = 0; j < rung->element_count; j++) {
                 ld_element_t *element = &rung->elements[j];
-                if (element->row == coil->row && element->kind != LD_ELEM_COIL &&
+                if (element->row == coil->row && element->kind < LD_ELEM_COIL &&
                     element->col >= output_fork_col && element->col < coil->col && row_path_count < 32) {
                     row_path[row_path_count++] = element;
                 }
@@ -588,7 +658,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
                 if (el->row > max_row) {
                     max_row = el->row;
                 }
-                if (el->row == 0 && el->kind != LD_ELEM_COIL) {
+                if (el->row == 0 && el->kind < LD_ELEM_COIL) {
                     if (el->col < fork_col && prefix_count < 32) {
                         prefix[prefix_count++] = el;
                     } else if (el->col >= join_col && (coil->col <= 0 || el->col < coil->col) &&
@@ -622,7 +692,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
             span0_count = 0;
             for (i = 0; i < rung->element_count && span0_count < 32; i++) {
                 ld_element_t *el = &rung->elements[i];
-                if (el->row == 0 && el->kind != LD_ELEM_COIL && el->col >= fork_col && el->col < join_col) {
+                if (el->row == 0 && el->kind < LD_ELEM_COIL && el->col >= fork_col && el->col < join_col) {
                     span0[span0_count++] = el;
                 }
             }
@@ -695,7 +765,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
                 uint32_t j;
                 for (j = 0; j < rung->element_count && branch_count < 32; j++) {
                     ld_element_t *el = &rung->elements[j];
-                    if (el->row == row && el->kind != LD_ELEM_COIL && el->col >= fork_col &&
+                    if (el->row == row && el->kind < LD_ELEM_COIL && el->col >= fork_col &&
                         el->col < join_col) {
                         branch_span[branch_count++] = el;
                     }
@@ -733,7 +803,7 @@ static void ld_auto_wire_rung(ld_rung_t *rung)
         uint32_t count = 0U;
 
         for (i = 0; i < rung->element_count; i++) {
-            if (rung->elements[i].kind == LD_ELEM_COIL) {
+            if (rung->elements[i].kind >= LD_ELEM_COIL) {
                 simple_coil = &rung->elements[i];
             } else if (rung->elements[i].row == 0 && count < 64U) {
                 ordered[count++] = &rung->elements[i];
@@ -781,7 +851,7 @@ static int ld_count_incoming(const ld_rung_t *rung, int local_id, int *out_ids, 
     return count;
 }
 
-static mplc_native_fb_t ld_native_fb_type(const char *type_name)
+static int ld_native_fb_type_opt(const char *type_name)
 {
     if (strcmp(type_name, "TON") == 0) return MPLC_FB_TON;
     if (strcmp(type_name, "TOF") == 0) return MPLC_FB_TOF;
@@ -793,7 +863,17 @@ static mplc_native_fb_t ld_native_fb_type(const char *type_name)
     if (strcmp(type_name, "F_TRIG") == 0) return MPLC_FB_F_TRIG;
     if (strcmp(type_name, "SR") == 0) return MPLC_FB_SR;
     if (strcmp(type_name, "RS") == 0) return MPLC_FB_RS;
-    return MPLC_FB_TON;
+    return -1;
+}
+
+static mplc_native_fb_t ld_native_fb_type(const char *type_name)
+{
+    int fb = ld_native_fb_type_opt(type_name);
+    if (fb < 0) {
+        ld_error("Unknown function block type '%s'", type_name);
+        return MPLC_FB_TON;
+    }
+    return (mplc_native_fb_t)fb;
 }
 
 static const ld_fb_param_spec_t *ld_fb_param_specs(mplc_native_fb_t fb_type)
@@ -954,7 +1034,7 @@ static ir_expr_t *ld_build_feed_expr(const ld_rung_t *rung,
         return ir_expr_literal_bool(true);
     }
 
-    if (element->kind == LD_ELEM_COIL) {
+    if (element->kind >= LD_ELEM_COIL) {
         return ir_expr_literal_bool(true);
     }
 
@@ -1013,7 +1093,8 @@ static ir_expr_t **ld_build_fb_params(const ld_rung_t *rung,
     }
     for (i = 0; i < count; i++) {
         const ld_pin_t *pin = ld_find_pin(element, specs[i].formal);
-        if (ld_is_rung_bool_param(specs[i].formal)) {
+        bool explicit_binding = pin && (pin->variable[0] || pin->literal[0]);
+        if (!explicit_binding && ld_is_rung_bool_param(specs[i].formal)) {
             int visited[16];
             memset(visited, 0, sizeof(visited));
             params[i] = ld_build_feed_expr(rung, globals, element->local_id, visited, 16);
@@ -1043,21 +1124,36 @@ static int ld_assign_fb_instances(ld_program_t *program, ir_module_t *mod)
             uint32_t inst_size;
             uint32_t aligned;
 
-            if (element->kind != LD_ELEM_BLOCK) {
-                continue;
+            if (element->kind == LD_ELEM_BLOCK) {
+                fb_type = ld_native_fb_type(element->type_name);
+                inst_size = mplc_stdlib_instance_size(fb_type);
+                if (inst_size == 0U) {
+                    return -1;
+                }
+                aligned = (inst_size + 7U) & ~7U;
+                element->instance_offset = next_offset;
+                if (ir_module_add_fb_instance(mod, fb_type, next_offset,
+                                              (uint16_t)element->local_id) != 0) {
+                    return -1;
+                }
+                next_offset += (int32_t)aligned;
             }
-            fb_type = ld_native_fb_type(element->type_name);
-            inst_size = mplc_stdlib_instance_size(fb_type);
-            if (inst_size == 0U) {
-                return -1;
+
+            /* Hidden edge-detection instance for P/N contacts and coils */
+            if ((element->kind == LD_ELEM_CONTACT ||
+                 element->kind == LD_ELEM_COIL) &&
+                element->edge != LD_EDGE_NONE) {
+                fb_type = element->edge == LD_EDGE_RISING ? MPLC_FB_R_TRIG
+                                                          : MPLC_FB_F_TRIG;
+                inst_size = mplc_stdlib_instance_size(fb_type);
+                aligned = (inst_size + 7U) & ~7U;
+                element->trig_instance_offset = next_offset;
+                if (ir_module_add_fb_instance(mod, fb_type, next_offset,
+                                              (uint16_t)(0x4000 + element->local_id)) != 0) {
+                    return -1;
+                }
+                next_offset += (int32_t)aligned;
             }
-            aligned = (inst_size + 3U) & ~3U;
-            element->instance_offset = next_offset;
-            if (ir_module_add_fb_instance(mod, fb_type, next_offset,
-                                          (uint16_t)element->local_id) != 0) {
-                return -1;
-            }
-            next_offset += (int32_t)aligned;
         }
     }
     if (next_offset > 0 && mod->fb_arena_size < (uint32_t)next_offset + 256U) {
@@ -1069,7 +1165,15 @@ static int ld_assign_fb_instances(ld_program_t *program, ir_module_t *mod)
 static ir_expr_t *ld_element_expr(sym_table_t *globals, const ld_element_t *element)
 {
     if (element->kind == LD_ELEM_CONTACT) {
-        ir_expr_t *expr = ld_var_expr(globals, element->variable);
+        ir_expr_t *expr;
+        if (element->edge != LD_EDGE_NONE) {
+            /* transition-sensing contact: continuity comes from the hidden
+             * R_TRIG / F_TRIG instance cycled at the start of the rung */
+            return ir_expr_fb_output(element->edge == LD_EDGE_RISING
+                                         ? MPLC_FB_R_TRIG : MPLC_FB_F_TRIG,
+                                     element->trig_instance_offset, 0U);
+        }
+        expr = ld_var_expr(globals, element->variable);
         if (element->negated) {
             return ir_expr_unop(IR_UN_NOT, expr, MPLC_TYPE_BOOL);
         }
@@ -1112,7 +1216,7 @@ static ir_expr_t *ld_build_path_expr(const ld_rung_t *rung,
         return ir_expr_literal_bool(true);
     }
 
-    if (element->kind == LD_ELEM_COIL) {
+    if (element->kind >= LD_ELEM_COIL) {
         return ir_expr_literal_bool(true);
     }
 
@@ -1149,7 +1253,7 @@ static int ld_branch_span(const ld_rung_t *rung, int *fork_col, int *join_col)
 
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *el = &rung->elements[i];
-        if (el->row > 0 && el->kind != LD_ELEM_COIL) {
+        if (el->row > 0 && el->kind < LD_ELEM_COIL) {
             found = 1;
             if (el->col < min_col) {
                 min_col = el->col;
@@ -1198,7 +1302,7 @@ static ir_expr_t *ld_and_row_span(const ld_rung_t *rung,
 
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *el = &rung->elements[i];
-        if (el->row == row && el->kind != LD_ELEM_COIL &&
+        if (el->row == row && el->kind < LD_ELEM_COIL &&
             el->col >= fork_col && el->col < join_col) {
             if (count < 32) {
                 elems[count++] = el;
@@ -1248,7 +1352,7 @@ static int ld_max_parallel_row_for_region(const ld_rung_t *rung, const ld_input_
 
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *el = &rung->elements[i];
-        if (el->kind == LD_ELEM_COIL || el->row <= region->path_row) {
+        if (el->kind >= LD_ELEM_COIL || el->row <= region->path_row) {
             continue;
         }
         if (el->col < region->fork_col || el->col >= region->join_col) {
@@ -1440,7 +1544,7 @@ static ir_expr_t *ld_build_fork_join_condition(const ld_rung_t *rung,
 
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *el = &rung->elements[i];
-        if (el->kind == LD_ELEM_COIL || el->row != 0) {
+        if (el->kind >= LD_ELEM_COIL || el->row != 0) {
             continue;
         }
         if (el->col < fork_col) {
@@ -1486,7 +1590,7 @@ static ld_element_t *ld_find_main_series_driver(const ld_rung_t *rung, const ld_
 
     for (i = 0; i < rung->element_count; i++) {
         ld_element_t *element = &rung->elements[i];
-        if (element->kind == LD_ELEM_COIL || element->row != 0) {
+        if (element->kind >= LD_ELEM_COIL || element->row != 0) {
             continue;
         }
         if (coil->col > 0 && element->col >= coil->col) {
@@ -1509,7 +1613,7 @@ static ir_expr_t *ld_build_series_by_column(const ld_rung_t *rung,
 
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *el = &rung->elements[i];
-        if (el->kind == LD_ELEM_COIL || el->row != 0) {
+        if (el->kind >= LD_ELEM_COIL || el->row != 0) {
             continue;
         }
         if (coil->col > 0 && el->col >= coil->col) {
@@ -1572,9 +1676,39 @@ static int ld_append_stmt(ir_stmt_t **stmts, uint32_t *stmt_count, const ir_stmt
     return 0;
 }
 
+/* Cycle the hidden edge-detection FB with the given CLK expression. */
+static int ld_append_trig_call(const ld_element_t *element, ir_expr_t *clk,
+                               ir_stmt_t **stmts, uint32_t *stmt_count)
+{
+    ir_stmt_t st;
+    ir_expr_t **params = (ir_expr_t **)calloc(1U, sizeof(ir_expr_t *));
+    if (!params) {
+        return -1;
+    }
+    params[0] = clk;
+    memset(&st, 0, sizeof(st));
+    st.kind = IR_STMT_EXPR;
+    st.u.expr = ir_expr_call_native_fb(
+        element->edge == LD_EDGE_RISING ? MPLC_FB_R_TRIG : MPLC_FB_F_TRIG,
+        element->trig_instance_offset, params, 1);
+    return st.u.expr ? ld_append_stmt(stmts, stmt_count, &st) : -1;
+}
+
+static int ld_find_label_id(ld_program_t *program, const char *name)
+{
+    uint32_t i;
+    for (i = 0; i < program->label_count; i++) {
+        if (strcmp(program->label_names[i], name) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
 static int ld_append_coil_stmt(const ld_rung_t *rung,
                                sym_table_t *globals,
                                const ld_element_t *coil,
+                               ld_program_t *program,
                                ir_stmt_t **stmts,
                                uint32_t *stmt_count)
 {
@@ -1582,6 +1716,46 @@ static int ld_append_coil_stmt(const ld_rung_t *rung,
     ir_stmt_t st;
 
     memset(&st, 0, sizeof(st));
+
+    if (coil->kind == LD_ELEM_JUMP) {
+        int label_id = ld_find_label_id(program, coil->jump_label);
+        if (label_id < 0) {
+            ld_error("Jump target '%s' does not match any rung label",
+                     coil->jump_label);
+            return -1;
+        }
+        st.kind = IR_STMT_GOTO;
+        st.u.jump.label_id = (uint16_t)label_id;
+        st.u.jump.cond = condition;
+        return ld_append_stmt(stmts, stmt_count, &st);
+    }
+
+    if (coil->kind == LD_ELEM_RETURN) {
+        st.kind = IR_STMT_IF;
+        st.u.if_stmt.cond = condition;
+        st.u.if_stmt.then_stmts = (ir_stmt_t *)calloc(1U, sizeof(ir_stmt_t));
+        if (!st.u.if_stmt.then_stmts) {
+            return -1;
+        }
+        st.u.if_stmt.then_count = 1U;
+        st.u.if_stmt.then_stmts[0].kind = IR_STMT_RETURN;
+        return ld_append_stmt(stmts, stmt_count, &st);
+    }
+
+    if (coil->edge != LD_EDGE_NONE) {
+        /* transition-sensing coil: variable is TRUE for one scan on the
+         * rising/falling edge of the rung condition */
+        if (ld_append_trig_call(coil, condition, stmts, stmt_count) != 0) {
+            return -1;
+        }
+        st.kind = IR_STMT_ASSIGN;
+        st.u.assign.target = ld_var_expr(globals, coil->variable);
+        st.u.assign.value = ir_expr_fb_output(
+            coil->edge == LD_EDGE_RISING ? MPLC_FB_R_TRIG : MPLC_FB_F_TRIG,
+            coil->trig_instance_offset, 0U);
+        return ld_append_stmt(stmts, stmt_count, &st);
+    }
+
     if (coil->coil_kind == LD_COIL_SET || coil->coil_kind == LD_COIL_RESET) {
         st.kind = IR_STMT_IF;
         st.u.if_stmt.cond = condition;
@@ -1596,15 +1770,47 @@ static int ld_append_coil_stmt(const ld_rung_t *rung,
     } else {
         st.kind = IR_STMT_ASSIGN;
         st.u.assign.target = ld_var_expr(globals, coil->variable);
-        st.u.assign.value = condition;
+        st.u.assign.value = coil->negated
+                                ? ir_expr_unop(IR_UN_NOT, condition, MPLC_TYPE_BOOL)
+                                : condition;
     }
 
     return ld_append_stmt(stmts, stmt_count, &st);
 }
 
-static int ld_lower_rung(const ld_rung_t *rung, sym_table_t *globals, ir_stmt_t **stmts, uint32_t *stmt_count)
+static int ld_lower_rung(const ld_rung_t *rung, sym_table_t *globals,
+                         ld_program_t *program,
+                         ir_stmt_t **stmts, uint32_t *stmt_count)
 {
     uint32_t i;
+
+    /* Rung label (jump target) */
+    if (rung->label[0] != '\0') {
+        int label_id = ld_find_label_id(program, rung->label);
+        if (label_id >= 0) {
+            ir_stmt_t st;
+            memset(&st, 0, sizeof(st));
+            st.kind = IR_STMT_LABEL;
+            st.u.jump.label_id = (uint16_t)label_id;
+            if (ld_append_stmt(stmts, stmt_count, &st) != 0) {
+                return -1;
+            }
+        }
+    }
+
+    /* Edge-detection FBs for P/N contacts sample their variable first */
+    for (i = 0; i < rung->element_count; i++) {
+        const ld_element_t *element = &rung->elements[i];
+        if (element->kind == LD_ELEM_CONTACT && element->edge != LD_EDGE_NONE) {
+            ir_expr_t *clk = ld_var_expr(globals, element->variable);
+            if (element->negated) {
+                clk = ir_expr_unop(IR_UN_NOT, clk, MPLC_TYPE_BOOL);
+            }
+            if (ld_append_trig_call(element, clk, stmts, stmt_count) != 0) {
+                return -1;
+            }
+        }
+    }
 
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *element = &rung->elements[i];
@@ -1612,25 +1818,61 @@ static int ld_lower_rung(const ld_rung_t *rung, sym_table_t *globals, ir_stmt_t 
             ir_stmt_t st;
             mplc_native_fb_t fb_type = ld_native_fb_type(element->type_name);
             int param_count = 0;
+            const ld_pin_t *en_pin = ld_find_pin(element, "EN");
+            const ld_pin_t *eno_pin = ld_find_pin(element, "ENO");
+            ir_expr_t *en_expr = NULL;
             ir_expr_t **params = ld_build_fb_params(rung, element, globals, fb_type, &param_count);
             if (!params) {
                 return -1;
             }
+            if (en_pin && (en_pin->variable[0] || en_pin->literal[0])) {
+                en_expr = ld_pin_expr(globals, en_pin, MPLC_TYPE_BOOL, "TRUE");
+            }
             memset(&st, 0, sizeof(st));
             st.kind = IR_STMT_EXPR;
             st.u.expr = ir_expr_call_native_fb(fb_type, element->instance_offset, params, param_count);
-            if (!st.u.expr || ld_append_stmt(stmts, stmt_count, &st) != 0) {
+            if (!st.u.expr) {
                 return -1;
+            }
+            if (en_expr) {
+                /* EN gating: run the block only when EN is true */
+                ir_stmt_t wrapper;
+                memset(&wrapper, 0, sizeof(wrapper));
+                wrapper.kind = IR_STMT_IF;
+                wrapper.u.if_stmt.cond = en_expr;
+                wrapper.u.if_stmt.then_stmts = (ir_stmt_t *)calloc(1U, sizeof(ir_stmt_t));
+                if (!wrapper.u.if_stmt.then_stmts) {
+                    return -1;
+                }
+                wrapper.u.if_stmt.then_count = 1U;
+                wrapper.u.if_stmt.then_stmts[0] = st;
+                if (ld_append_stmt(stmts, stmt_count, &wrapper) != 0) {
+                    return -1;
+                }
+            } else if (ld_append_stmt(stmts, stmt_count, &st) != 0) {
+                return -1;
+            }
+            if (eno_pin && eno_pin->variable[0]) {
+                ir_stmt_t eno_st;
+                memset(&eno_st, 0, sizeof(eno_st));
+                eno_st.kind = IR_STMT_ASSIGN;
+                eno_st.u.assign.target = ld_var_expr(globals, eno_pin->variable);
+                eno_st.u.assign.value = en_expr
+                    ? ld_pin_expr(globals, en_pin, MPLC_TYPE_BOOL, "TRUE")
+                    : ir_expr_literal_bool(true);
+                if (ld_append_stmt(stmts, stmt_count, &eno_st) != 0) {
+                    return -1;
+                }
             }
         }
     }
 
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *element = &rung->elements[i];
-        if (element->kind != LD_ELEM_COIL) {
+        if (element->kind < LD_ELEM_COIL) {
             continue;
         }
-        if (ld_append_coil_stmt(rung, globals, element, stmts, stmt_count) != 0) {
+        if (ld_append_coil_stmt(rung, globals, element, program, stmts, stmt_count) != 0) {
             return -1;
         }
     }
@@ -1671,6 +1913,7 @@ static int ld_parse_program(const char *xml, ld_program_t *program)
             current_rung.output_branch_fork_col = ld_attr_int(p, "outputBranchForkCol", 0);
             current_rung.branch_fork_col = ld_attr_int(p, "branchForkCol", 0);
             current_rung.branch_join_col = ld_attr_int(p, "branchJoinCol", 0);
+            ld_attr_str(p, "label", current_rung.label, sizeof(current_rung.label));
             p = ld_find_tag_end(p);
             continue;
         }
@@ -1702,7 +1945,9 @@ static int ld_parse_program(const char *xml, ld_program_t *program)
             p += 8;
             continue;
         }
-        if (strncmp(p, "<contact", 8) == 0 || strncmp(p, "<coil", 5) == 0 || strncmp(p, "<block", 6) == 0) {
+        if (strncmp(p, "<contact", 8) == 0 || strncmp(p, "<coil", 5) == 0 ||
+            strncmp(p, "<block", 6) == 0 || strncmp(p, "<jump", 5) == 0 ||
+            strncmp(p, "<return", 7) == 0) {
             if (!in_rung) {
                 if (program->rung_count == 0U && current_rung.element_count == 0U) {
                     memset(&current_rung, 0, sizeof(current_rung));
@@ -1758,7 +2003,9 @@ int ld_parse_xml_fragment(const char *xml, const char *file, ir_module_t *mod,
     uint32_t i;
     int rc = 0;
 
-    (void)file;
+    g_ld_diag = diag;
+    g_ld_file = file;
+    g_ld_error = 0;
 
     ld_register_var_declarations(xml, globals);
 
@@ -1779,8 +2026,19 @@ int ld_parse_xml_fragment(const char *xml, const char *file, ir_module_t *mod,
             ld_free_program(&program);
             return -1;
         }
+        /* Collect rung labels (jump targets) */
         for (i = 0; i < program.rung_count; i++) {
-            if (ld_lower_rung(&program.rungs[i], globals, &stmts, &stmt_count) != 0) {
+            if (program.rungs[i].label[0] != '\0' &&
+                program.label_count < LD_MAX_LABELS) {
+                strncpy(program.label_names[program.label_count],
+                        program.rungs[i].label,
+                        sizeof(program.label_names[0]) - 1U);
+                program.label_count++;
+            }
+        }
+        for (i = 0; i < program.rung_count; i++) {
+            if (ld_lower_rung(&program.rungs[i], globals, &program,
+                              &stmts, &stmt_count) != 0) {
                 rc = -1;
                 break;
             }
@@ -1815,5 +2073,8 @@ int ld_parse_xml_fragment(const char *xml, const char *file, ir_module_t *mod,
         return -1;
     }
 
+    if (g_ld_error) {
+        rc = -1;
+    }
     return rc;
 }

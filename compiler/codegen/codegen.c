@@ -103,10 +103,19 @@ typedef struct {
     uint32_t continue_count;
 } cg_loop_t;
 
+#define CG_MAX_LABELS 128U
+
 typedef struct {
     codegen_buf_t *buf;
     cg_loop_t      loops[CG_MAX_LOOP_DEPTH];
     uint32_t       loop_depth;
+    uint32_t       label_pos[CG_MAX_LABELS];
+    bool           label_set[CG_MAX_LABELS];
+    struct {
+        uint32_t patch_pos;
+        uint16_t label_id;
+    }              gotos[CG_MAX_LABELS];
+    uint32_t       goto_count;
 } cg_ctx_t;
 
 static cg_loop_t *cg_loop_push(cg_ctx_t *ctx)
@@ -791,6 +800,27 @@ static void gen_stmt(cg_ctx_t *ctx, const ir_stmt_t *s)
     case IR_STMT_RETURN:
         codegen_emit_u8(buf, MPLC_OP_RET);
         break;
+    case IR_STMT_LABEL:
+        if (s->u.jump.label_id < CG_MAX_LABELS) {
+            ctx->label_pos[s->u.jump.label_id] = buf->size;
+            ctx->label_set[s->u.jump.label_id] = true;
+        }
+        break;
+    case IR_STMT_GOTO:
+        if (s->u.jump.cond) {
+            gen_expr(ctx, s->u.jump.cond);
+            codegen_emit_u8(buf, MPLC_OP_JMP_IF);
+            track_pop(buf, 1U);
+        } else {
+            codegen_emit_u8(buf, MPLC_OP_JMP);
+        }
+        if (ctx->goto_count < CG_MAX_LABELS) {
+            ctx->gotos[ctx->goto_count].patch_pos = buf->size;
+            ctx->gotos[ctx->goto_count].label_id = s->u.jump.label_id;
+            ctx->goto_count++;
+        }
+        codegen_emit_u32(buf, 0U);
+        break;
     default:
         break;
     }
@@ -818,6 +848,14 @@ int codegen_module_from_ir(const ir_module_t *mod, codegen_module_t *out)
             gen_stmt(&ctx, &ip->stmts[s]);
         }
         codegen_emit_u8(&cp->code, MPLC_OP_RET);
+        /* Resolve LD network jumps. Unresolved labels jump to POU end. */
+        for (s = 0; s < ctx.goto_count; s++) {
+            uint16_t id = ctx.gotos[s].label_id;
+            uint32_t target = (id < CG_MAX_LABELS && ctx.label_set[id])
+                                  ? ctx.label_pos[id]
+                                  : cp->code.size - 1U;
+            patch_u32(&cp->code, ctx.gotos[s].patch_pos, target);
+        }
     }
     return 0;
 }

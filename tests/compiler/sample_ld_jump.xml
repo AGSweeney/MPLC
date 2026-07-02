@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <contentHeader name="JumpTest"/>
+  <body>
+    <LD>
+      <varDeclaration name="SkipSw" type="BOOL" address="%IX0.0"/>
+      <varDeclaration name="Dip2" type="BOOL" address="%IX0.1"/>
+      <varDeclaration name="Led1" type="BOOL" address="%QX0.0"/>
+      <varDeclaration name="Led2" type="BOOL" address="%QX0.1"/>
+      <!-- rung 1: when SkipSw is on, jump over the Led1 rung -->
+      <rung localId="1">
+        <contact localId="1" variable="SkipSw" row="0" col="1"/>
+        <jump localId="2" label="AfterLed1" row="0" col="2"/>
+        <connection fromLocalId="1" toLocalId="2"/>
+      </rung>
+      <!-- rung 2: Led1 mirrors Dip2 unless skipped -->
+      <rung localId="2">
+        <contact localId="3" variable="Dip2" row="0" col="1"/>
+        <coil localId="4" variable="Led1" row="0" col="2"/>
+        <connection fromLocalId="3" toLocalId="4"/>
+      </rung>
+      <!-- rung 3: labelled landing rung, Led2 mirrors Dip2 always -->
+      <rung localId="3" label="AfterLed1">
+        <contact localId="5" variable="Dip2" row="0" col="1"/>
+        <coil localId="6" variable="Led2" row="0" col="2"/>
+        <connection fromLocalId="5" toLocalId="6"/>
+      </rung>
+    </LD>
+  </body>
+</project>

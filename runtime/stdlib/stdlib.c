@@ -331,10 +331,12 @@ uint32_t mplc_fb_bool_output_offset(mplc_native_fb_t type, uint32_t output_index
     case MPLC_FB_TP:
         return (uint32_t)offsetof(mplc_fb_tp_t, q);
     case MPLC_FB_CTU:
+        return (uint32_t)offsetof(mplc_fb_ctu_t, q);
     case MPLC_FB_CTD:
+        return (uint32_t)offsetof(mplc_fb_ctd_t, q);
     case MPLC_FB_R_TRIG:
     case MPLC_FB_F_TRIG:
-        return (uint32_t)offsetof(mplc_fb_ctu_t, q);
+        return (uint32_t)offsetof(mplc_fb_trig_t, q);
     case MPLC_FB_CTUD:
         return output_index == 0U ? (uint32_t)offsetof(mplc_fb_ctud_t, qu)
                                     : (uint32_t)offsetof(mplc_fb_ctud_t, qd);

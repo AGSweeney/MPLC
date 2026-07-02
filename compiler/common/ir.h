@@ -115,7 +115,9 @@ typedef enum {
     IR_STMT_EXIT,
     IR_STMT_CONTINUE,
     IR_STMT_RETURN,
-    IR_STMT_EXPR
+    IR_STMT_EXPR,
+    IR_STMT_LABEL,   /* jump target (LD network labels) */
+    IR_STMT_GOTO     /* jump to label, optionally conditional */
 } ir_stmt_kind_t;
 
 typedef struct {
@@ -181,6 +183,10 @@ struct ir_stmt {
         ir_for_t    for_stmt;
         ir_case_t   case_stmt;
         ir_expr_t  *expr;
+        struct {
+            uint16_t   label_id;
+            ir_expr_t *cond; /* NULL = unconditional */
+        } jump;
     } u;
 };
 

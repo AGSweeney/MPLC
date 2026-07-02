@@ -140,6 +140,33 @@ target_compile_definitions(test_ld_ton_cold_start PRIVATE
 add_test(NAME ld_ton_cold_start COMMAND test_ld_ton_cold_start)
 set_tests_properties(ld_ton_cold_start PROPERTIES DEPENDS ld_ton_set_reset_compile)
 
+function(mplc_add_ld_runtime_test target src pkg_var sample)
+    add_executable(${target} ${src})
+    target_link_libraries(${target} PRIVATE mplc_runtime mplc_hal_generic)
+    target_include_directories(${target} PRIVATE
+        ${CMAKE_SOURCE_DIR}/runtime/include
+        ${CMAKE_SOURCE_DIR}/schema
+        ${CMAKE_SOURCE_DIR}/platforms/generic
+    )
+    target_compile_definitions(${target} PRIVATE
+        ${pkg_var}="${CMAKE_BINARY_DIR}/tests/${sample}.mplc")
+    add_test(NAME ${target}_compile COMMAND ${CMAKE_COMMAND}
+        -D MPLC=$<TARGET_FILE:mplc>
+        -D SRC=${CMAKE_SOURCE_DIR}/tests/compiler/${sample}.xml
+        -D OUT=${CMAKE_BINARY_DIR}/tests/${sample}.mplc
+        -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake
+    )
+    add_test(NAME ${target} COMMAND ${target})
+    set_tests_properties(${target} PROPERTIES DEPENDS ${target}_compile)
+endfunction()
+
+mplc_add_ld_runtime_test(test_ld_pn_edge test_ld_pn_edge.c
+    TEST_LD_PN_EDGE_PKG sample_ld_pn_edge)
+mplc_add_ld_runtime_test(test_ld_jump test_ld_jump.c
+    TEST_LD_JUMP_PKG sample_ld_jump)
+mplc_add_ld_runtime_test(test_ld_en_eno test_ld_en_eno.c
+    TEST_LD_EN_ENO_PKG sample_ld_en_eno)
+
 add_executable(test_st_iec_suite test_st_iec_suite.c)
 target_link_libraries(test_st_iec_suite PRIVATE mplc_runtime mplc_hal_generic)
 target_include_directories(test_st_iec_suite PRIVATE

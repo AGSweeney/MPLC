@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <contentHeader name="EdgeContactsTest"/>
+  <body>
+    <LD>
+      <varDeclaration name="Dip1" type="BOOL" address="%IX0.0"/>
+      <varDeclaration name="RiseCount" type="DINT"/>
+      <varDeclaration name="Led1" type="BOOL" address="%QX0.0"/>
+      <varDeclaration name="Led2" type="BOOL" address="%QX0.1"/>
+      <varDeclaration name="Led3" type="BOOL" address="%QX0.2"/>
+      <!-- rung 1: P contact drives a CTU counting rising edges of Dip1 -->
+      <rung localId="1">
+        <contact localId="1" variable="Dip1" edge="rising" row="0" col="1"/>
+        <coil localId="2" variable="Led1" row="0" col="2"/>
+        <connection fromLocalId="1" toLocalId="2"/>
+      </rung>
+      <!-- rung 2: N contact -->
+      <rung localId="2">
+        <contact localId="3" variable="Dip1" edge="falling" row="0" col="1"/>
+        <coil localId="4" variable="Led2" coilAction="set" row="0" col="2"/>
+        <connection fromLocalId="3" toLocalId="4"/>
+      </rung>
+      <!-- rung 3: negated coil -->
+      <rung localId="3">
+        <contact localId="5" variable="Dip1" row="0" col="1"/>
+        <coil localId="6" variable="Led3" negated="true" row="0" col="2"/>
+        <connection fromLocalId="5" toLocalId="6"/>
+      </rung>
+    </LD>
+  </body>
+</project>
