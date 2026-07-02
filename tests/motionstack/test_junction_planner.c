@@ -5,6 +5,7 @@
 
 #include "mplc_motionstack_planner.h"
 #include <stdio.h>
+#include <string.h>
 
 static int test_l_path_junction_speeds(void)
 {

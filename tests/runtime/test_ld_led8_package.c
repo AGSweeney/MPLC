@@ -11,6 +11,7 @@
 #include "../platforms/generic/mplc_hal_generic_test.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifndef TEST_LD_LED8_PKG
 #define TEST_LD_LED8_PKG "sample_ld_led8.mplc"

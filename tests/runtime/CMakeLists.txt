@@ -43,7 +43,15 @@ target_include_directories(test_motion PRIVATE
 
 add_test(NAME motion COMMAND test_motion)
 
-add_test(NAME dips_to_leds_package COMMAND test_dips_to_leds_package)
+add_test(NAME dips_to_leds_package_compile COMMAND ${CMAKE_COMMAND}
+    -D MPLC=$<TARGET_FILE:mplc>
+    -D SRC=${CMAKE_SOURCE_DIR}/platforms/netburner/mod54415/mod_dev70_dips_to_leds.st
+    -D OUT=${CMAKE_BINARY_DIR}/tests/mod_dev70_dips_to_leds.mplc
+    -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake
+)
+add_test(NAME dips_to_leds_package COMMAND test_dips_to_leds_package
+    ${CMAKE_BINARY_DIR}/tests/mod_dev70_dips_to_leds.mplc)
+set_tests_properties(dips_to_leds_package PROPERTIES DEPENDS dips_to_leds_package_compile)
 
 add_executable(test_ld_led8_package test_ld_led8_package.c)
 target_link_libraries(test_ld_led8_package PRIVATE mplc_runtime mplc_hal_generic)

@@ -6,6 +6,7 @@
 #include "mplc_motionstack_planner.h"
 #include "port_sim.h"
 #include <stdio.h>
+#include <string.h>
 
 static uint32_t measure_min_speed_near_corner(mplc_ms_planner_t *planner,
                                               mplc_ms_port_sim_ctx_t *sim,

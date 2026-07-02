@@ -147,6 +147,8 @@ static const ld_fb_param_spec_t g_rs_params[] = {
     {NULL, MPLC_TYPE_BOOL, NULL}
 };
 
+static int ld_branch_span(const ld_rung_t *rung, int *fork_col, int *join_col);
+
 static const sym_entry_t *ld_lookup(sym_table_t *tab, const char *name)
 {
     uint32_t i;
