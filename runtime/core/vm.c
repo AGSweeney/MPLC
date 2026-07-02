@@ -961,15 +961,25 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             break;
         }
 
-        case MPLC_OP_AND:
-            push_bool(vm, pop_bool(vm) && pop_bool(vm));
+        case MPLC_OP_AND: {
+            /* both operands must be popped: && would short-circuit */
+            bool b = pop_bool(vm);
+            bool a = pop_bool(vm);
+            push_bool(vm, a && b);
             break;
-        case MPLC_OP_OR:
-            push_bool(vm, pop_bool(vm) || pop_bool(vm));
+        }
+        case MPLC_OP_OR: {
+            bool b = pop_bool(vm);
+            bool a = pop_bool(vm);
+            push_bool(vm, a || b);
             break;
-        case MPLC_OP_XOR:
-            push_bool(vm, pop_bool(vm) ^ pop_bool(vm));
+        }
+        case MPLC_OP_XOR: {
+            bool b = pop_bool(vm);
+            bool a = pop_bool(vm);
+            push_bool(vm, a ^ b);
             break;
+        }
         case MPLC_OP_NOT:
             push_bool(vm, !pop_bool(vm));
             break;

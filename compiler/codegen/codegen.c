@@ -650,18 +650,58 @@ static void gen_stmt(cg_ctx_t *ctx, const ir_stmt_t *s)
         loop_start = buf->size;
 
         /* Loop condition */
-        if (f->by_sign >= 0) {
-            gen_expr(ctx, f->var);
-            gen_expr(ctx, f->end);
-            codegen_emit_u8(buf, mplc_type_class(f->var->type) == MPLC_CLASS_I64
-                                     ? MPLC_OP_LE_I64 : MPLC_OP_LE_I32);
-            track_pop(buf, 1U);
-        } else {
-            gen_expr(ctx, f->var);
-            gen_expr(ctx, f->end);
-            codegen_emit_u8(buf, mplc_type_class(f->var->type) == MPLC_CLASS_I64
-                                     ? MPLC_OP_GE_I64 : MPLC_OP_GE_I32);
-            track_pop(buf, 1U);
+        {
+            bool wide = mplc_type_class(f->var->type) == MPLC_CLASS_I64;
+            if (f->by_sign > 0) {
+                gen_expr(ctx, f->var);
+                gen_expr(ctx, f->end);
+                codegen_emit_u8(buf, wide ? MPLC_OP_LE_I64 : MPLC_OP_LE_I32);
+                track_pop(buf, 1U);
+            } else if (f->by_sign < 0) {
+                gen_expr(ctx, f->var);
+                gen_expr(ctx, f->end);
+                codegen_emit_u8(buf, wide ? MPLC_OP_GE_I64 : MPLC_OP_GE_I32);
+                track_pop(buf, 1U);
+            } else {
+                /* direction unknown until runtime:
+                 * (by >= 0 AND var <= end) OR (by < 0 AND var >= end) */
+                gen_expr(ctx, f->by);
+                if (wide) {
+                    codegen_emit_u8(buf, MPLC_OP_PUSH_I64);
+                    codegen_emit_u64(buf, 0U);
+                } else {
+                    codegen_emit_u8(buf, MPLC_OP_PUSH_I32);
+                    codegen_emit_i32(buf, 0);
+                }
+                track_push(buf);
+                codegen_emit_u8(buf, wide ? MPLC_OP_GE_I64 : MPLC_OP_GE_I32);
+                track_pop(buf, 1U);
+                gen_expr(ctx, f->var);
+                gen_expr(ctx, f->end);
+                codegen_emit_u8(buf, wide ? MPLC_OP_LE_I64 : MPLC_OP_LE_I32);
+                track_pop(buf, 1U);
+                codegen_emit_u8(buf, MPLC_OP_AND);
+                track_pop(buf, 1U);
+                gen_expr(ctx, f->by);
+                if (wide) {
+                    codegen_emit_u8(buf, MPLC_OP_PUSH_I64);
+                    codegen_emit_u64(buf, 0U);
+                } else {
+                    codegen_emit_u8(buf, MPLC_OP_PUSH_I32);
+                    codegen_emit_i32(buf, 0);
+                }
+                track_push(buf);
+                codegen_emit_u8(buf, wide ? MPLC_OP_LT_I64 : MPLC_OP_LT_I32);
+                track_pop(buf, 1U);
+                gen_expr(ctx, f->var);
+                gen_expr(ctx, f->end);
+                codegen_emit_u8(buf, wide ? MPLC_OP_GE_I64 : MPLC_OP_GE_I32);
+                track_pop(buf, 1U);
+                codegen_emit_u8(buf, MPLC_OP_AND);
+                track_pop(buf, 1U);
+                codegen_emit_u8(buf, MPLC_OP_OR);
+                track_pop(buf, 1U);
+            }
         }
         codegen_emit_u8(buf, MPLC_OP_JMP_IFNOT);
         exit_jmp = buf->size;

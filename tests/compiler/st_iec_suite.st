@@ -64,6 +64,20 @@ END_VAR
     Clamp01 := LIMIT(0.0, x, 1.0);
 END_FUNCTION
 
+FUNCTION SwapInts : BOOL
+VAR_IN_OUT
+    a : DINT;
+    b : DINT;
+END_VAR
+VAR
+    t : DINT;
+END_VAR
+    t := a;
+    a := b;
+    b := t;
+    SwapInts := TRUE;
+END_FUNCTION
+
 FUNCTION_BLOCK Counter
 VAR_INPUT
     inc_now : BOOL;
@@ -91,6 +105,30 @@ END_VAR
     q_out := t1.Q;
 END_FUNCTION_BLOCK
 
+FUNCTION_BLOCK Doubler
+VAR_INPUT
+    x : DINT;
+END_VAR
+VAR_OUTPUT
+    y : DINT;
+END_VAR
+    y := x * 2;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Wrapper
+VAR_INPUT
+    v : DINT;
+END_VAR
+VAR
+    inner_fb : Doubler;
+END_VAR
+VAR_OUTPUT
+    w : DINT;
+END_VAR
+    inner_fb(x := v + 1);
+    w := inner_fb.y;
+END_FUNCTION_BLOCK
+
 PROGRAM Main
 VAR
     i, sum, tmp : DINT;
@@ -112,6 +150,8 @@ VAR
     sm  : SmallInt := 42;
     ctr : Counter;
     deb : Debounce;
+    wrp : Wrapper;
+    enoflag : BOOL;
     ok  : BOOL;
 END_VAR
 
@@ -289,6 +329,20 @@ END_VAR
     ok := ok AND LIMIT(0, 15, 10) = 10;
     ok := ok AND MOVE(41) + 1 = 42;
 
+    (* VAR_IN_OUT copy-in / copy-out *)
+    sum := 3;
+    tmp := 4;
+    SwapInts(a := sum, b := tmp);
+    ok := ok AND sum = 4 AND tmp = 3;
+
+    (* dynamic FOR direction (BY is a variable) *)
+    tmp := -1;
+    sum := 0;
+    FOR i := 5 TO 1 BY tmp DO
+        sum := sum + i;
+    END_FOR
+    ok := ok AND sum = 15;
+
     Pass7 := ok;
 
     (* ---- group 8: function blocks ---- *)
@@ -299,6 +353,17 @@ END_VAR
     ok := ok AND ctr.cnt = 4;
     ctr(inc_now := TRUE, step := 1, cnt => tmp);
     ok := ok AND tmp = 5;
+
+    (* nested user FB inside user FB, incl. member path reads *)
+    wrp(v := 10);
+    ok := ok AND wrp.w = 22;
+    ok := ok AND wrp.inner_fb.y = 22;
+
+    (* EN/ENO on an FB invocation statement *)
+    wrp(EN := FALSE, ENO => enoflag, v := 100);
+    ok := ok AND wrp.w = 22 AND NOT enoflag;  (* skipped: w unchanged *)
+    wrp(EN := TRUE, ENO => enoflag, v := 20);
+    ok := ok AND wrp.w = 42 AND enoflag;
 
     deb(signal_in := TRUE);
     DebOut := deb.q_out;
