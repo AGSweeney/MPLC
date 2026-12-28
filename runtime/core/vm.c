@@ -36,6 +36,9 @@ struct mplc_vm {
     uint16_t          current_pou;
     bool              budget_limited;
     uint32_t          budget;
+#ifdef MPLC_VM_TRACK_LOCATION
+    const uint8_t    *at;      /* instruction being executed */
+#endif
 };
 
 /* Operand byte count + 1 for every implemented opcode; 0 = not implemented. */
@@ -882,6 +885,18 @@ void mplc_vm_get_stats(mplc_vm_t *vm, mplc_vm_stats_t *stats)
     *stats = vm->stats;
 }
 
+int32_t mplc_vm_last_code_offset(const mplc_vm_t *vm)
+{
+#ifdef MPLC_VM_TRACK_LOCATION
+    if (vm && vm->at) {
+        return (int32_t)(vm->at - vm->cfg.code_base);
+    }
+#else
+    (void)vm;
+#endif
+    return -1;
+}
+
 void mplc_vm_set_budget(mplc_vm_t *vm, uint32_t instructions)
 {
     if (!vm) {
@@ -921,6 +936,9 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
         mplc_opcode_t op;
         uint8_t operand_size;
 
+#ifdef MPLC_VM_TRACK_LOCATION
+        vm->at = pc;
+#endif
         if (vm->budget_limited) {
             if (vm->budget == 0U) {
                 return MPLC_VM_ERR_BUDGET;

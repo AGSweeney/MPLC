@@ -15,6 +15,7 @@ void codegen_buf_init(codegen_buf_t *buf)
 void codegen_buf_free(codegen_buf_t *buf)
 {
     free(buf->bytes);
+    free(buf->marks);
     memset(buf, 0, sizeof(*buf));
 }
 
@@ -91,6 +92,32 @@ static void track_pop(codegen_buf_t *buf, uint32_t n)
     }
 }
 
+/* ---- source locations: never influence the emitted bytes ---- */
+
+static ir_loc_t set_loc(codegen_buf_t *buf, ir_loc_t loc)
+{
+    ir_loc_t before = buf->loc;
+    if (loc.line == before.line && loc.element == before.element) {
+        return before;
+    }
+    buf->loc = loc;
+    if (buf->mark_count > 0U && buf->marks[buf->mark_count - 1U].offset == buf->size) {
+        buf->marks[buf->mark_count - 1U].loc = loc;
+        return before;
+    }
+    if (buf->mark_count == buf->mark_capacity) {
+        uint32_t cap = buf->mark_capacity ? buf->mark_capacity * 2U : 64U;
+        codegen_mark_t *m = (codegen_mark_t *)realloc(buf->marks, cap * sizeof(*m));
+        if (!m) return before;
+        buf->marks = m;
+        buf->mark_capacity = cap;
+    }
+    buf->marks[buf->mark_count].offset = buf->size;
+    buf->marks[buf->mark_count].loc = loc;
+    buf->mark_count++;
+    return before;
+}
+
 /* ---- loop context for EXIT / CONTINUE ---- */
 
 #define CG_MAX_LOOP_DEPTH   16U
@@ -153,7 +180,9 @@ static bool expr_pushes(const ir_expr_t *e)
 }
 
 static void gen_expr(cg_ctx_t *ctx, const ir_expr_t *e);
+static void gen_expr_body(cg_ctx_t *ctx, const ir_expr_t *e);
 static void gen_stmt(cg_ctx_t *ctx, const ir_stmt_t *s);
+static void gen_stmt_body(cg_ctx_t *ctx, const ir_stmt_t *s);
 
 static void gen_binop(cg_ctx_t *ctx, const ir_expr_t *e)
 {
@@ -279,6 +308,15 @@ static void gen_binop(cg_ctx_t *ctx, const ir_expr_t *e)
 }
 
 static void gen_expr(cg_ctx_t *ctx, const ir_expr_t *e)
+{
+    ir_loc_t before;
+    if (!e) return;
+    before = set_loc(ctx->buf, e->loc.line ? e->loc : ctx->buf->loc);
+    gen_expr_body(ctx, e);
+    set_loc(ctx->buf, before);
+}
+
+static void gen_expr_body(cg_ctx_t *ctx, const ir_expr_t *e)
 {
     codegen_buf_t *buf = ctx->buf;
     if (!e) return;
@@ -558,6 +596,15 @@ static void gen_stmt_list(cg_ctx_t *ctx, const ir_stmt_t *stmts, uint32_t count)
 }
 
 static void gen_stmt(cg_ctx_t *ctx, const ir_stmt_t *s)
+{
+    ir_loc_t before;
+    if (!s) return;
+    before = set_loc(ctx->buf, s->loc.line ? s->loc : ctx->buf->loc);
+    gen_stmt_body(ctx, s);
+    set_loc(ctx->buf, before);
+}
+
+static void gen_stmt_body(cg_ctx_t *ctx, const ir_stmt_t *s)
 {
     codegen_buf_t *buf = ctx->buf;
     if (!s) return;

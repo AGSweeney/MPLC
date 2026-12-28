@@ -63,7 +63,7 @@ int main(int argc, char **argv)
 
     if (argc < 3) {
         fprintf(stderr, "Usage:\n");
-        fprintf(stderr, "  %s compile <input> -o <output.mplc>\n", argv[0]);
+        fprintf(stderr, "  %s compile <input> -o <output.mplc> [--manifest <file.json>]\n", argv[0]);
         fprintf(stderr, "  %s inspect <package.mplc>\n", argv[0]);
         return 1;
     }
@@ -79,12 +79,15 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "compile") == 0) {
         const char *input = argv[2];
         const char *output = "out.mplc";
+        const char *manifest = NULL;
         for (i = 3; i < argc - 1; i++) {
             if (strcmp(argv[i], "-o") == 0) {
                 output = argv[i + 1];
+            } else if (strcmp(argv[i], "--manifest") == 0) {
+                manifest = argv[i + 1];
             }
         }
-        if (mplc_compile_file(input, output, &diag) != 0) {
+        if (mplc_compile_file_with_manifest(input, output, manifest, &diag) != 0) {
             for (i = 0; i < (int)diag.count; i++) {
                 fprintf(stderr, "%s:%u: %s\n", diag.msgs[i].file, diag.msgs[i].line,
                         diag.msgs[i].message);

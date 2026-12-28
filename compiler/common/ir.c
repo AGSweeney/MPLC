@@ -8,9 +8,25 @@
 #include <stdlib.h>
 #include <string.h>
 
+static ir_loc_t g_loc;
+
+void ir_set_loc(uint32_t line, int32_t element)
+{
+    g_loc.line = line;
+    g_loc.element = element;
+}
+
+ir_loc_t ir_get_loc(void)
+{
+    return g_loc;
+}
+
 static ir_expr_t *alloc_expr(void)
 {
     ir_expr_t *e = (ir_expr_t *)calloc(1, sizeof(*e));
+    if (e) {
+        e->loc = g_loc;
+    }
     return e;
 }
 
@@ -269,6 +285,8 @@ void ir_module_free(ir_module_t *mod)
         free(mod->init_data[i].bytes);
     }
     free(mod->init_data);
+    free(mod->symbols);
+    free(mod->elements);
     memset(mod, 0, sizeof(*mod));
 }
 
@@ -356,5 +374,25 @@ int ir_module_add_fb_instance(ir_module_t *mod, mplc_native_fb_t fb_type,
     if ((uint32_t)instance_offset + mplc_stdlib_instance_size(fb_type) > mod->fb_arena_size) {
         mod->fb_arena_size = (uint32_t)instance_offset + mplc_stdlib_instance_size(fb_type);
     }
+    return 0;
+}
+
+int ir_module_add_symbol(ir_module_t *mod, const ir_symbol_t *symbol)
+{
+    ir_symbol_t *p = (ir_symbol_t *)realloc(mod->symbols,
+                                            (mod->symbol_count + 1U) * sizeof(*p));
+    if (!p) return -1;
+    mod->symbols = p;
+    p[mod->symbol_count++] = *symbol;
+    return 0;
+}
+
+int ir_module_add_element(ir_module_t *mod, const ir_element_t *element)
+{
+    ir_element_t *p = (ir_element_t *)realloc(mod->elements,
+                                              (mod->element_count + 1U) * sizeof(*p));
+    if (!p) return -1;
+    mod->elements = p;
+    p[mod->element_count++] = *element;
     return 0;
 }

@@ -40,6 +40,16 @@ static const char *find_tag(const char *xml, const char *tag)
     return strstr(xml, open);
 }
 
+/* Fragments count their lines from here. */
+static void start_at(const char *xml, const char *p)
+{
+    uint32_t line = 1U;
+    for (; xml < p; xml++) {
+        line += *xml == '\n';
+    }
+    ir_set_loc(line, 0);
+}
+
 int plcopen_parse_file(const char *path, ir_module_t *mod, sym_table_t *globals, diag_ctx_t *diag)
 {
     size_t sz = 0U;
@@ -60,6 +70,7 @@ int plcopen_parse_file(const char *path, ir_module_t *mod, sym_table_t *globals,
             if (block) {
                 memcpy(block, p, len);
                 block[len] = '\0';
+                start_at(xml, p);
                 rc |= st_parse_source(block, path, mod, globals, diag);
                 free(block);
             }
@@ -67,6 +78,7 @@ int plcopen_parse_file(const char *path, ir_module_t *mod, sym_table_t *globals,
     }
 
     if ((p = find_tag(xml, "LD")) != NULL) {
+        start_at(xml, p);
         rc |= ld_parse_xml_fragment(p, path, mod, globals, diag);
     }
 

@@ -338,6 +338,11 @@ int mplc_runtime_last_vm_result(const mplc_runtime_t *rt)
     return rt ? rt->last_vm_result : MPLC_VM_ERR_ARG;
 }
 
+int32_t mplc_runtime_last_code_offset(const mplc_runtime_t *rt)
+{
+    return rt ? mplc_vm_last_code_offset(rt->vm) : -1;
+}
+
 uint64_t mplc_runtime_instruction_count(const mplc_runtime_t *rt)
 {
     mplc_vm_stats_t stats;

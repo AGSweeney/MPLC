@@ -19,7 +19,7 @@ static int append_bytes(uint8_t **buf, size_t *size, size_t *cap, const void *sr
         *buf = nb;
         *cap = nc;
     }
-    memcpy(*buf + *size, src, n);
+    if (n) memcpy(*buf + *size, src, n);
     *size += n;
     return 0;
 }

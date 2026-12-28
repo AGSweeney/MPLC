@@ -47,6 +47,8 @@ int  mplc_runtime_run(mplc_runtime_t *rt, uint32_t max_cycles);
 /* mplc_vm_result_t of the most recent initializer or cycle execution. A faulted
  * cycle never writes outputs to the HAL. */
 int  mplc_runtime_last_vm_result(const mplc_runtime_t *rt);
+/* See mplc_vm_last_code_offset: where a faulted cycle or initializer stopped. */
+int32_t mplc_runtime_last_code_offset(const mplc_runtime_t *rt);
 /* VM instructions executed since the package was loaded, initializers included. */
 uint64_t mplc_runtime_instruction_count(const mplc_runtime_t *rt);
 
