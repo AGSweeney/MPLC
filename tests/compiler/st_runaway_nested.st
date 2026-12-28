@@ -1,0 +1,41 @@
+VAR_GLOBAL
+    Go AT %IX0.0 : BOOL;
+    Done AT %QX0.0 : BOOL;
+END_VAR
+FUNCTION Spin : DINT
+VAR_INPUT
+    run : BOOL;
+END_VAR
+VAR
+    n : DINT;
+END_VAR
+WHILE run DO
+    n := n + 1;
+END_WHILE;
+Spin := n;
+END_FUNCTION
+FUNCTION_BLOCK Inner
+VAR_INPUT
+    run : BOOL;
+END_VAR
+VAR_OUTPUT
+    v : DINT;
+END_VAR
+v := Spin(run);
+END_FUNCTION_BLOCK
+FUNCTION_BLOCK Outer
+VAR_INPUT
+    run : BOOL;
+END_VAR
+VAR
+    i : Inner;
+END_VAR
+i(run := run);
+END_FUNCTION_BLOCK
+PROGRAM Main
+VAR
+    o : Outer;
+END_VAR
+Done := TRUE;
+o(run := Go);
+END_PROGRAM

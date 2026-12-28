@@ -34,7 +34,50 @@ struct mplc_vm {
     uint32_t          inst_base;
     mplc_vm_stats_t   stats;
     uint16_t          current_pou;
+    bool              budget_limited;
+    uint32_t          budget;
 };
+
+/* Operand byte count + 1 for every implemented opcode; 0 = not implemented. */
+static const uint8_t g_operand_size[256] = {
+    [MPLC_OP_NOP] = 1, [MPLC_OP_DUP] = 1, [MPLC_OP_DROP] = 1, [MPLC_OP_PUSH_BASE] = 1,
+    [MPLC_OP_AND] = 1, [MPLC_OP_OR] = 1, [MPLC_OP_XOR] = 1, [MPLC_OP_NOT] = 1,
+    [MPLC_OP_ADD_I32] = 1, [MPLC_OP_SUB_I32] = 1, [MPLC_OP_MUL_I32] = 1, [MPLC_OP_DIV_I32] = 1,
+    [MPLC_OP_MOD_I32] = 1, [MPLC_OP_DIV_U32] = 1, [MPLC_OP_MOD_U32] = 1, [MPLC_OP_NEG_I32] = 1,
+    [MPLC_OP_ADD_R64] = 1, [MPLC_OP_SUB_R64] = 1, [MPLC_OP_MUL_R64] = 1, [MPLC_OP_DIV_R64] = 1,
+    [MPLC_OP_NEG_R64] = 1, [MPLC_OP_ADD_I64] = 1, [MPLC_OP_SUB_I64] = 1, [MPLC_OP_MUL_I64] = 1,
+    [MPLC_OP_DIV_I64] = 1, [MPLC_OP_MOD_I64] = 1, [MPLC_OP_DIV_U64] = 1, [MPLC_OP_MOD_U64] = 1,
+    [MPLC_OP_NEG_I64] = 1, [MPLC_OP_EQ_I32] = 1, [MPLC_OP_NE_I32] = 1, [MPLC_OP_LT_I32] = 1,
+    [MPLC_OP_LE_I32] = 1, [MPLC_OP_GT_I32] = 1, [MPLC_OP_GE_I32] = 1, [MPLC_OP_LT_U32] = 1,
+    [MPLC_OP_LE_U32] = 1, [MPLC_OP_GT_U32] = 1, [MPLC_OP_GE_U32] = 1, [MPLC_OP_EQ_BOOL] = 1,
+    [MPLC_OP_EQ_I64] = 1, [MPLC_OP_NE_I64] = 1, [MPLC_OP_LT_I64] = 1, [MPLC_OP_LE_I64] = 1,
+    [MPLC_OP_GT_I64] = 1, [MPLC_OP_GE_I64] = 1, [MPLC_OP_LT_U64] = 1, [MPLC_OP_LE_U64] = 1,
+    [MPLC_OP_GT_U64] = 1, [MPLC_OP_GE_U64] = 1, [MPLC_OP_EQ_R64] = 1, [MPLC_OP_NE_R64] = 1,
+    [MPLC_OP_LT_R64] = 1, [MPLC_OP_LE_R64] = 1, [MPLC_OP_GT_R64] = 1, [MPLC_OP_GE_R64] = 1,
+    [MPLC_OP_BAND_I32] = 1, [MPLC_OP_BOR_I32] = 1, [MPLC_OP_BXOR_I32] = 1,
+    [MPLC_OP_BNOT_I32] = 1, [MPLC_OP_BAND_I64] = 1, [MPLC_OP_BOR_I64] = 1,
+    [MPLC_OP_BXOR_I64] = 1, [MPLC_OP_BNOT_I64] = 1, [MPLC_OP_I32_TO_R64] = 1,
+    [MPLC_OP_R64_TO_I32] = 1, [MPLC_OP_RET] = 1,
+    [MPLC_OP_PUSH_BOOL] = 2, [MPLC_OP_LOAD_IND] = 2, [MPLC_OP_STORE_IND] = 2, [MPLC_OP_SHL] = 2,
+    [MPLC_OP_SHR] = 2, [MPLC_OP_ROL] = 2, [MPLC_OP_ROR] = 2,
+    [MPLC_OP_LOAD_IO] = 3, [MPLC_OP_STORE_IO] = 3, [MPLC_OP_CONV] = 3, [MPLC_OP_CALL] = 3,
+    [MPLC_OP_CALL_FB] = 3,
+    [MPLC_OP_NATIVE] = 4,
+    [MPLC_OP_PUSH_I32] = 5, [MPLC_OP_JMP] = 5, [MPLC_OP_JMP_IF] = 5, [MPLC_OP_JMP_IFNOT] = 5,
+    [MPLC_OP_READ_FB_FIELD_DYN] = 5, [MPLC_OP_SFC_ENTER] = 5, [MPLC_OP_SFC_EXIT] = 5,
+    [MPLC_OP_SFC_ACTION] = 5, [MPLC_OP_SFC_TRANS] = 5,
+    [MPLC_OP_LOAD_VAR] = 6, [MPLC_OP_STORE_VAR] = 6, [MPLC_OP_LOAD_INST] = 6,
+    [MPLC_OP_STORE_INST] = 6, [MPLC_OP_LOAD_BIT] = 6, [MPLC_OP_STORE_BIT] = 6,
+    [MPLC_OP_CALL_NATIVE_FB_DYN] = 7,
+    [MPLC_OP_READ_FB_BOOL] = 8,
+    [MPLC_OP_PUSH_I64] = 9, [MPLC_OP_PUSH_R64] = 9, [MPLC_OP_READ_FB_FIELD] = 9,
+    [MPLC_OP_CALL_NATIVE_FB] = 11,
+};
+
+int mplc_vm_operand_size(uint8_t opcode)
+{
+    return (int)g_operand_size[opcode] - 1;
+}
 
 static void push_i32(mplc_vm_t *vm, int32_t v)
 {
@@ -97,7 +140,12 @@ static bool pop_bool(mplc_vm_t *vm)
     if (vm->sp <= 0) {
         return false;
     }
-    return vm->stack[--vm->sp].b;
+    {
+        /* Mistyped bytecode can leave any byte here; normalize it. */
+        uint8_t raw;
+        memcpy(&raw, &vm->stack[--vm->sp].b, sizeof(raw));
+        return raw != 0U;
+    }
 }
 
 /* ---- data segment access (native byte order) ---- */
@@ -376,10 +424,20 @@ static uint8_t *str_at(mplc_vm_t *vm, int32_t addr)
     return vm->cfg.global_data + addr;
 }
 
+/* Length of a string from str_at, clamped to the end of the data segment. */
+static uint32_t str_size(mplc_vm_t *vm, const uint8_t *s)
+{
+    size_t avail;
+    if (!s) {
+        return 0U;
+    }
+    avail = vm->cfg.global_size - (size_t)(s - vm->cfg.global_data) - 1U;
+    return s[0] > avail ? (uint32_t)avail : s[0];
+}
+
 static uint32_t str_len(mplc_vm_t *vm, int32_t addr)
 {
-    const uint8_t *s = str_at(vm, addr);
-    return s ? s[0] : 0U;
+    return str_size(vm, str_at(vm, addr));
 }
 
 static void str_set(mplc_vm_t *vm, int32_t dst, uint32_t cap,
@@ -393,7 +451,7 @@ static void str_set(mplc_vm_t *vm, int32_t dst, uint32_t cap,
         n = cap;
     }
     if ((uint32_t)dst + 1U + n > vm->cfg.global_size) {
-        n = vm->cfg.global_size - (uint32_t)dst - 1U;
+        n = (uint32_t)(vm->cfg.global_size - (uint32_t)dst - 1U);
     }
     d[0] = (uint8_t)n;
     if (n > 0U && bytes) {
@@ -430,12 +488,12 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
     }
     case MPLC_FN_ABS_I32: {
         int32_t v = pop_i32(vm);
-        push_i32(vm, v < 0 ? -v : v);
+        push_i32(vm, v < 0 ? (int32_t)(0U - (uint32_t)v) : v);
         break;
     }
     case MPLC_FN_ABS_I64: {
         int64_t v = pop_i64(vm);
-        push_i64(vm, v < 0 ? -v : v);
+        push_i64(vm, v < 0 ? (int64_t)(0U - (uint64_t)v) : v);
         break;
     }
     case MPLC_FN_MIN_I32: {
@@ -532,7 +590,7 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         int32_t cap = pop_i32(vm);
         int32_t dst = pop_i32(vm);
         const uint8_t *s = str_at(vm, src);
-        str_set(vm, dst, (uint32_t)cap, s ? s + 1 : NULL, s ? s[0] : 0U);
+        str_set(vm, dst, (uint32_t)cap, s ? s + 1 : NULL, str_size(vm, s));
         push_i32(vm, dst);
         break;
     }
@@ -544,8 +602,8 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         uint8_t tmp[MPLC_STRING_MAX];
         const uint8_t *a = str_at(vm, sa);
         const uint8_t *b = str_at(vm, sb);
-        uint32_t la = a ? a[0] : 0U;
-        uint32_t lb = b ? b[0] : 0U;
+        uint32_t la = str_size(vm, a);
+        uint32_t lb = str_size(vm, b);
         if (la > MPLC_STRING_MAX) la = MPLC_STRING_MAX;
         if (la + lb > MPLC_STRING_MAX) lb = MPLC_STRING_MAX - la;
         if (a) memcpy(tmp, a + 1, la);
@@ -560,7 +618,7 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         int32_t cap = pop_i32(vm);
         int32_t dst = pop_i32(vm);
         const uint8_t *s = str_at(vm, src);
-        uint32_t ls = s ? s[0] : 0U;
+        uint32_t ls = str_size(vm, s);
         uint32_t take = (n < 0) ? 0U : ((uint32_t)n > ls ? ls : (uint32_t)n);
         str_set(vm, dst, (uint32_t)cap, s ? s + 1 : NULL, take);
         push_i32(vm, dst);
@@ -572,7 +630,7 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         int32_t cap = pop_i32(vm);
         int32_t dst = pop_i32(vm);
         const uint8_t *s = str_at(vm, src);
-        uint32_t ls = s ? s[0] : 0U;
+        uint32_t ls = str_size(vm, s);
         uint32_t take = (n < 0) ? 0U : ((uint32_t)n > ls ? ls : (uint32_t)n);
         str_set(vm, dst, (uint32_t)cap, s ? s + 1 + (ls - take) : NULL, take);
         push_i32(vm, dst);
@@ -585,7 +643,7 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         int32_t cap = pop_i32(vm);
         int32_t dst = pop_i32(vm);
         const uint8_t *s = str_at(vm, src);
-        uint32_t ls = s ? s[0] : 0U;
+        uint32_t ls = str_size(vm, s);
         uint32_t p = (pos < 1) ? 1U : (uint32_t)pos;
         uint32_t take = 0U;
         if (p <= ls && len > 0) {
@@ -605,8 +663,8 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         uint8_t tmp[MPLC_STRING_MAX];
         const uint8_t *a = str_at(vm, sa);
         const uint8_t *b = str_at(vm, sb);
-        uint32_t la = a ? a[0] : 0U;
-        uint32_t lb = b ? b[0] : 0U;
+        uint32_t la = str_size(vm, a);
+        uint32_t lb = str_size(vm, b);
         uint32_t p = (pos < 0) ? 0U : ((uint32_t)pos > la ? la : (uint32_t)pos);
         uint32_t n = 0U;
         if (a) { uint32_t c = p; if (c > MPLC_STRING_MAX) c = MPLC_STRING_MAX;
@@ -633,7 +691,7 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         int32_t dst = pop_i32(vm);
         uint8_t tmp[MPLC_STRING_MAX];
         const uint8_t *s = str_at(vm, src);
-        uint32_t ls = s ? s[0] : 0U;
+        uint32_t ls = str_size(vm, s);
         uint32_t p = (pos < 1) ? 1U : (uint32_t)pos;
         uint32_t l = (len < 0) ? 0U : (uint32_t)len;
         uint32_t n = 0U;
@@ -662,8 +720,8 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         uint8_t tmp[MPLC_STRING_MAX];
         const uint8_t *a = str_at(vm, sa);
         const uint8_t *b = str_at(vm, sb);
-        uint32_t la = a ? a[0] : 0U;
-        uint32_t lb = b ? b[0] : 0U;
+        uint32_t la = str_size(vm, a);
+        uint32_t lb = str_size(vm, b);
         uint32_t p = (pos < 1) ? 1U : (uint32_t)pos;
         uint32_t l = (len < 0) ? 0U : (uint32_t)len;
         uint32_t n = 0U;
@@ -691,8 +749,8 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         int32_t sa = pop_i32(vm);
         const uint8_t *a = str_at(vm, sa);
         const uint8_t *b = str_at(vm, sb);
-        uint32_t la = a ? a[0] : 0U;
-        uint32_t lb = b ? b[0] : 0U;
+        uint32_t la = str_size(vm, a);
+        uint32_t lb = str_size(vm, b);
         int32_t found = 0;
         uint32_t i;
         if (a && b && lb > 0U && lb <= la) {
@@ -724,8 +782,8 @@ static void native_exec(mplc_vm_t *vm, uint16_t fn, uint8_t argc)
         int32_t sa = pop_i32(vm);
         const uint8_t *a = str_at(vm, sa);
         const uint8_t *b = str_at(vm, sb);
-        uint32_t la = a ? a[0] : 0U;
-        uint32_t lb = b ? b[0] : 0U;
+        uint32_t la = str_size(vm, a);
+        uint32_t lb = str_size(vm, b);
         uint32_t n = la < lb ? la : lb;
         int cmp = 0;
         if (a && b) {
@@ -747,14 +805,16 @@ static int exec_native_fb(mplc_vm_t *vm, uint16_t fb_type, int32_t instance_offs
 {
     const mplc_fb_vtable_t *vt;
     void *inst;
-    int32_t params[8];
+    int32_t params[8] = {0};
     int32_t i;
 
     vt = mplc_fb_get_vtable((mplc_native_fb_t)fb_type);
     if (!vt || !vt->cycle) {
         return -1;
     }
-    if (!vm->cfg.fb_arena || (uint32_t)instance_offset + vt->instance_size > vm->cfg.fb_arena_size) {
+    if (!vm->cfg.fb_arena || instance_offset < 0 ||
+        vt->instance_size > vm->cfg.fb_arena_size ||
+        (uint32_t)instance_offset > vm->cfg.fb_arena_size - vt->instance_size) {
         return -2;
     }
     inst = vm->cfg.fb_arena + instance_offset;
@@ -822,6 +882,20 @@ void mplc_vm_get_stats(mplc_vm_t *vm, mplc_vm_stats_t *stats)
     *stats = vm->stats;
 }
 
+void mplc_vm_set_budget(mplc_vm_t *vm, uint32_t instructions)
+{
+    if (!vm) {
+        return;
+    }
+    vm->budget_limited = instructions != 0U;
+    vm->budget = instructions;
+}
+
+static bool code_range_ok(const mplc_vm_t *vm, uint32_t offset, uint32_t size)
+{
+    return offset <= vm->cfg.code_size && size <= vm->cfg.code_size - offset;
+}
+
 int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32_t code_size)
 {
     const uint8_t *pc;
@@ -829,7 +903,10 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
     uint32_t cur_code_offset;
 
     if (!vm || !vm->cfg.code_base) {
-        return -1;
+        return MPLC_VM_ERR_ARG;
+    }
+    if (!code_range_ok(vm, code_offset, code_size)) {
+        return MPLC_VM_ERR_CODE_BOUNDS;
     }
 
     vm->current_pou = pou_id;
@@ -841,7 +918,23 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
     end = pc + code_size;
 
     while (pc < end) {
-        mplc_opcode_t op = (mplc_opcode_t)*pc++;
+        mplc_opcode_t op;
+        uint8_t operand_size;
+
+        if (vm->budget_limited) {
+            if (vm->budget == 0U) {
+                return MPLC_VM_ERR_BUDGET;
+            }
+            vm->budget--;
+        }
+        operand_size = g_operand_size[*pc];
+        if (operand_size == 0U) {
+            return MPLC_VM_ERR_OPCODE;
+        }
+        op = (mplc_opcode_t)*pc++;
+        if ((size_t)(end - pc) < (size_t)operand_size - 1U) {
+            return MPLC_VM_ERR_CODE_BOUNDS;
+        }
         vm->stats.instructions_executed++;
 
         switch (op) {
@@ -922,7 +1015,7 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
         case MPLC_OP_LOAD_BIT: {
             uint32_t off = read_u32_pc(&pc);
             uint8_t bit = *pc++;
-            bool v = mem_ok(vm, off, 1U) &&
+            bool v = bit < 8U && mem_ok(vm, off, 1U) &&
                      (vm->cfg.global_data[off] & (uint8_t)(1U << bit)) != 0U;
             push_bool(vm, v);
             break;
@@ -931,7 +1024,7 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             uint32_t off = read_u32_pc(&pc);
             uint8_t bit = *pc++;
             bool v = pop_bool(vm);
-            if (mem_ok(vm, off, 1U)) {
+            if (bit < 8U && mem_ok(vm, off, 1U)) {
                 if (v) {
                     vm->cfg.global_data[off] |= (uint8_t)(1U << bit);
                 } else {
@@ -985,19 +1078,19 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             break;
 
         case MPLC_OP_ADD_I32:
-            push_i32(vm, pop_i32(vm) + pop_i32(vm));
+            push_i32(vm, (int32_t)((uint32_t)pop_i32(vm) + (uint32_t)pop_i32(vm)));
             break;
         case MPLC_OP_SUB_I32:
-            { int32_t b = pop_i32(vm); push_i32(vm, pop_i32(vm) - b); }
+            { int32_t b = pop_i32(vm); push_i32(vm, (int32_t)((uint32_t)pop_i32(vm) - (uint32_t)b)); }
             break;
         case MPLC_OP_MUL_I32:
-            push_i32(vm, pop_i32(vm) * pop_i32(vm));
+            push_i32(vm, (int32_t)((uint32_t)pop_i32(vm) * (uint32_t)pop_i32(vm)));
             break;
         case MPLC_OP_DIV_I32:
-            { int32_t b = pop_i32(vm); int32_t a = pop_i32(vm); push_i32(vm, b ? a / b : 0); }
+            { int32_t b = pop_i32(vm); int32_t a = pop_i32(vm); push_i32(vm, b == -1 ? (int32_t)(0U - (uint32_t)a) : (b ? a / b : 0)); }
             break;
         case MPLC_OP_MOD_I32:
-            { int32_t b = pop_i32(vm); int32_t a = pop_i32(vm); push_i32(vm, b ? a % b : 0); }
+            { int32_t b = pop_i32(vm); int32_t a = pop_i32(vm); push_i32(vm, (b && b != -1) ? a % b : 0); }
             break;
         case MPLC_OP_DIV_U32:
             { uint32_t b = (uint32_t)pop_i32(vm); uint32_t a = (uint32_t)pop_i32(vm);
@@ -1008,7 +1101,7 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
               push_i32(vm, (int32_t)(b ? a % b : 0U)); }
             break;
         case MPLC_OP_NEG_I32:
-            push_i32(vm, -pop_i32(vm));
+            push_i32(vm, (int32_t)(0U - (uint32_t)pop_i32(vm)));
             break;
         case MPLC_OP_ADD_R64:
             push_r64(vm, pop_r64(vm) + pop_r64(vm));
@@ -1027,19 +1120,19 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             break;
 
         case MPLC_OP_ADD_I64:
-            push_i64(vm, pop_i64(vm) + pop_i64(vm));
+            push_i64(vm, (int64_t)((uint64_t)pop_i64(vm) + (uint64_t)pop_i64(vm)));
             break;
         case MPLC_OP_SUB_I64:
-            { int64_t b = pop_i64(vm); push_i64(vm, pop_i64(vm) - b); }
+            { int64_t b = pop_i64(vm); push_i64(vm, (int64_t)((uint64_t)pop_i64(vm) - (uint64_t)b)); }
             break;
         case MPLC_OP_MUL_I64:
-            push_i64(vm, pop_i64(vm) * pop_i64(vm));
+            push_i64(vm, (int64_t)((uint64_t)pop_i64(vm) * (uint64_t)pop_i64(vm)));
             break;
         case MPLC_OP_DIV_I64:
-            { int64_t b = pop_i64(vm); int64_t a = pop_i64(vm); push_i64(vm, b ? a / b : 0); }
+            { int64_t b = pop_i64(vm); int64_t a = pop_i64(vm); push_i64(vm, b == -1 ? (int64_t)(0U - (uint64_t)a) : (b ? a / b : 0)); }
             break;
         case MPLC_OP_MOD_I64:
-            { int64_t b = pop_i64(vm); int64_t a = pop_i64(vm); push_i64(vm, b ? a % b : 0); }
+            { int64_t b = pop_i64(vm); int64_t a = pop_i64(vm); push_i64(vm, (b && b != -1) ? a % b : 0); }
             break;
         case MPLC_OP_DIV_U64:
             { uint64_t b = (uint64_t)pop_i64(vm); uint64_t a = (uint64_t)pop_i64(vm);
@@ -1050,7 +1143,7 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
               push_i64(vm, (int64_t)(b ? a % b : 0U)); }
             break;
         case MPLC_OP_NEG_I64:
-            push_i64(vm, -pop_i64(vm));
+            push_i64(vm, (int64_t)(0U - (uint64_t)pop_i64(vm)));
             break;
 
         case MPLC_OP_EQ_I32: {
@@ -1219,6 +1312,9 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
         case MPLC_OP_ROL:
         case MPLC_OP_ROR: {
             uint8_t width = *pc++;
+            if (width == 0U) {
+                return MPLC_VM_ERR_OPCODE;
+            }
             if (width > 32U) {
                 uint64_t n = (uint64_t)pop_i64(vm);
                 uint64_t v = (uint64_t)pop_i64(vm);
@@ -1277,12 +1373,18 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
 
         case MPLC_OP_JMP: {
             uint32_t target = read_u32_pc(&pc);
+            if (target > (uint32_t)(end - (vm->cfg.code_base + cur_code_offset))) {
+                return MPLC_VM_ERR_CODE_BOUNDS;
+            }
             pc = vm->cfg.code_base + cur_code_offset + target;
             break;
         }
         case MPLC_OP_JMP_IF: {
             uint32_t target = read_u32_pc(&pc);
             if (pop_bool(vm)) {
+                if (target > (uint32_t)(end - (vm->cfg.code_base + cur_code_offset))) {
+                    return MPLC_VM_ERR_CODE_BOUNDS;
+                }
                 pc = vm->cfg.code_base + cur_code_offset + target;
             }
             break;
@@ -1290,6 +1392,9 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
         case MPLC_OP_JMP_IFNOT: {
             uint32_t target = read_u32_pc(&pc);
             if (!pop_bool(vm)) {
+                if (target > (uint32_t)(end - (vm->cfg.code_base + cur_code_offset))) {
+                    return MPLC_VM_ERR_CODE_BOUNDS;
+                }
                 pc = vm->cfg.code_base + cur_code_offset + target;
             }
             break;
@@ -1304,7 +1409,11 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             }
             callee = find_pou(vm, target_pou);
             if (!callee || vm->fp >= (int32_t)MPLC_MAX_CALL_DEPTH) {
-                return -2;
+                return MPLC_VM_ERR_CALL;
+            }
+            if (!code_range_ok(vm, MPLC_LE32(callee->code_offset),
+                               MPLC_LE32(callee->code_size))) {
+                return MPLC_VM_ERR_CODE_BOUNDS;
             }
             vm->frames[vm->fp].ret_pc = pc;
             vm->frames[vm->fp].ret_end = end;
@@ -1327,7 +1436,7 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             int32_t inst_off = read_i32_pc(&pc);
             int32_t param_count = read_i32_pc(&pc);
             if (exec_native_fb(vm, fb_type, inst_off, param_count) != 0) {
-                return -3;
+                return MPLC_VM_ERR_NATIVE_FB;
             }
             break;
         }
@@ -1336,7 +1445,7 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             int32_t param_count = read_i32_pc(&pc);
             int32_t inst_off = pop_i32(vm);
             if (exec_native_fb(vm, fb_type, inst_off, param_count) != 0) {
-                return -3;
+                return MPLC_VM_ERR_NATIVE_FB;
             }
             break;
         }
@@ -1419,9 +1528,9 @@ int mplc_vm_run_pou(mplc_vm_t *vm, uint16_t pou_id, uint32_t code_offset, uint32
             break;
 
         default:
-            return -4;
+            return MPLC_VM_ERR_OPCODE;
         }
     }
 
-    return 0;
+    return MPLC_VM_OK;
 }

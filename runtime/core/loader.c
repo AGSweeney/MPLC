@@ -5,6 +5,7 @@
 
 #include "mplc/loader.h"
 #include "mplc_endian.h"
+#include <stddef.h>
 #include <string.h>
 
 static const uint8_t *section_data(const uint8_t *base, const mplc_section_header_t *sections,
@@ -27,6 +28,49 @@ static const uint8_t *section_data(const uint8_t *base, const mplc_section_heade
         *out_size = 0;
     }
     return NULL;
+}
+
+/* Overflow-safe "offset + size <= limit" for untrusted 32-bit fields. */
+static bool range_ok(uint32_t offset, uint32_t size, uint32_t limit)
+{
+    return offset <= limit && size <= limit - offset;
+}
+
+/* Reject descriptors that would make the runtime address outside the package
+ * code or the program data segment. Section bounds are already checked. */
+static int validate_descriptors(const mplc_loaded_pkg_t *pkg)
+{
+    uint32_t i;
+
+    for (i = 0; i < pkg->pou_count; i++) {
+        const uint8_t *pou = (const uint8_t *)&pkg->pous[i];
+        if (!range_ok(mplc_read_le32(pou + offsetof(mplc_pou_desc_t, code_offset)),
+                      mplc_read_le32(pou + offsetof(mplc_pou_desc_t, code_size)),
+                      pkg->code_size)) {
+            return -5;
+        }
+    }
+    for (i = 0; i < pkg->io_count; i++) {
+        const uint8_t *io = (const uint8_t *)&pkg->io_map[i];
+        uint8_t direction = io[offsetof(mplc_io_entry_t, direction)];
+        uint8_t type = io[offsetof(mplc_io_entry_t, type)];
+        if (direction != MPLC_IO_IN && direction != MPLC_IO_OUT) {
+            continue; /* memory symbols are bounds-checked by the VM */
+        }
+        if (!range_ok(mplc_read_le32(io + offsetof(mplc_io_entry_t, data_offset)),
+                      mplc_type_mem_size((mplc_type_t)type), pkg->data_size)) {
+            return -6;
+        }
+    }
+    for (i = 0; i < pkg->retain_range_count; i++) {
+        const uint8_t *range = (const uint8_t *)&pkg->retain_ranges[i];
+        if (!range_ok(mplc_read_le32(range + offsetof(mplc_retain_range_t, data_offset)),
+                      mplc_read_le32(range + offsetof(mplc_retain_range_t, size)),
+                      pkg->data_size)) {
+            return -7;
+        }
+    }
+    return 0;
 }
 
 bool mplc_loader_validate(const uint8_t *data, size_t size)
@@ -57,7 +101,7 @@ int mplc_loader_parse(const uint8_t *data, size_t size, mplc_loaded_pkg_t *out)
     }
 
     section_count = mplc_read_le32(data + 8);
-    if (size < sizeof(mplc_pkg_header_t) + section_count * sizeof(mplc_section_header_t)) {
+    if (section_count > (size - sizeof(mplc_pkg_header_t)) / sizeof(mplc_section_header_t)) {
         return -3;
     }
 
@@ -71,7 +115,7 @@ int mplc_loader_parse(const uint8_t *data, size_t size, mplc_loaded_pkg_t *out)
         const uint8_t *sh = (const uint8_t *)&sections[i];
         uint32_t off = mplc_read_le32(sh + 4);
         uint32_t sec_sz = mplc_read_le32(sh + 8);
-        if (off + sec_sz > size) {
+        if (off > size || sec_sz > size - off) {
             return -4;
         }
     }
@@ -118,5 +162,5 @@ int mplc_loader_parse(const uint8_t *data, size_t size, mplc_loaded_pkg_t *out)
         out->retain_range_count = sec_size / (uint32_t)sizeof(mplc_retain_range_t);
     }
 
-    return 0;
+    return validate_descriptors(out);
 }
