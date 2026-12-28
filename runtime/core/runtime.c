@@ -24,6 +24,9 @@ struct mplc_runtime {
     mplc_vm_t          *vm;
     mplc_scheduler_t   *scheduler;
     mplc_io_ctx_t       io_ctx;
+    uint32_t            init_budget;
+    uint32_t            scan_budget;
+    int                 last_vm_result;
 };
 
 static int runtime_cycle(void *ctx, uint16_t program_id)
@@ -41,9 +44,10 @@ static int runtime_cycle(void *ctx, uint16_t program_id)
             continue;
         }
         if (pou_id == program_id || (program_id == 0U && pou->kind == MPLC_POU_PROGRAM)) {
-            return mplc_vm_run_pou(rt->vm, pou_id,
-                                   MPLC_LE32(pou->code_offset),
-                                   MPLC_LE32(pou->code_size));
+            rt->last_vm_result = mplc_vm_run_pou(rt->vm, pou_id,
+                                                 MPLC_LE32(pou->code_offset),
+                                                 MPLC_LE32(pou->code_size));
+            return rt->last_vm_result;
         }
     }
     return 0;
@@ -116,12 +120,14 @@ int mplc_runtime_retain_save(mplc_runtime_t *rt)
 static int runtime_run_init_pous(mplc_runtime_t *rt)
 {
     uint32_t i;
+    mplc_vm_set_budget(rt->vm, rt->init_budget);
     for (i = 0; i < rt->pkg.pou_count; i++) {
         const mplc_pou_desc_t *pou = &rt->pkg.pous[i];
         if ((pou->flags & MPLC_POU_FLAG_INIT) != 0U) {
-            if (mplc_vm_run_pou(rt->vm, MPLC_LE16(pou->pou_id),
-                                MPLC_LE32(pou->code_offset),
-                                MPLC_LE32(pou->code_size)) != 0) {
+            rt->last_vm_result = mplc_vm_run_pou(rt->vm, MPLC_LE16(pou->pou_id),
+                                                 MPLC_LE32(pou->code_offset),
+                                                 MPLC_LE32(pou->code_size));
+            if (rt->last_vm_result != 0) {
                 return -1;
             }
         }
@@ -132,6 +138,9 @@ static int runtime_run_init_pous(mplc_runtime_t *rt)
 static void runtime_io_read(void *ctx)
 {
     mplc_runtime_t *rt = (mplc_runtime_t *)ctx;
+    /* Called once at the start of every cycle: one budget for all its tasks. */
+    mplc_vm_set_budget(rt->vm, rt->scan_budget);
+    rt->last_vm_result = MPLC_VM_OK;
     mplc_io_read_inputs(&rt->io_ctx);
 }
 
@@ -155,6 +164,8 @@ int mplc_runtime_create(mplc_runtime_t **out_rt, const mplc_runtime_config_t *cf
     rt->data_segment_size = cfg->data_size;
     rt->fb_arena = (uint8_t *)calloc(1, cfg->fb_arena_size);
     rt->fb_arena_size = cfg->fb_arena_size;
+    rt->init_budget = cfg->init_instruction_budget;
+    rt->scan_budget = cfg->scan_instruction_budget;
     if (!rt->data_segment || !rt->fb_arena) {
         mplc_runtime_destroy(rt);
         return -3;
@@ -178,8 +189,40 @@ void mplc_runtime_destroy(mplc_runtime_t *rt)
     free(rt);
 }
 
+/* Drop the loaded program so a failed load can never be executed. */
+static void runtime_unload(mplc_runtime_t *rt)
+{
+    mplc_scheduler_destroy(rt->scheduler);
+    mplc_vm_destroy(rt->vm);
+    rt->scheduler = NULL;
+    rt->vm = NULL;
+    memset(&rt->pkg, 0, sizeof(rt->pkg));
+    memset(&rt->io_ctx, 0, sizeof(rt->io_ctx));
+}
+
+/* Does the package fit the memory this runtime was created with? */
+static bool runtime_package_fits(const mplc_runtime_t *rt, const mplc_loaded_pkg_t *pkg)
+{
+    uint32_t arena = MPLC_LE32(pkg->header->fb_arena_size);
+    uint32_t i;
+
+    if (pkg->data_size > rt->data_segment_size || arena > rt->fb_arena_size) {
+        return false;
+    }
+    for (i = 0; i < pkg->fb_count; i++) {
+        const mplc_fb_vtable_t *vt = mplc_fb_get_vtable(
+            (mplc_native_fb_t)MPLC_LE16(pkg->fb_instances[i].fb_type));
+        uint32_t offset = MPLC_LE32(pkg->fb_instances[i].instance_offset);
+        if (vt && (vt->instance_size > arena || offset > arena - vt->instance_size)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int mplc_runtime_load_package(mplc_runtime_t *rt, const uint8_t *data, size_t size)
 {
+    mplc_loaded_pkg_t pkg;
     mplc_vm_config_t vm_cfg;
     mplc_scheduler_config_t sched_cfg;
     uint32_t i;
@@ -187,9 +230,15 @@ int mplc_runtime_load_package(mplc_runtime_t *rt, const uint8_t *data, size_t si
     if (!rt || !data) {
         return -1;
     }
-    if (mplc_loader_parse(data, size, &rt->pkg) != 0) {
+    if (mplc_loader_parse(data, size, &pkg) != 0) {
         return -2;
     }
+    if (!runtime_package_fits(rt, &pkg)) {
+        return -7;
+    }
+    runtime_unload(rt);
+    rt->pkg = pkg;
+    rt->last_vm_result = MPLC_VM_OK;
 
     if (rt->pkg.data_size > 0U) {
         size_t copy = rt->pkg.data_size;
@@ -229,10 +278,12 @@ int mplc_runtime_load_package(mplc_runtime_t *rt, const uint8_t *data, size_t si
                                             : MPLC_MAX_STACK_DEPTH;
 
     if (mplc_vm_create(&rt->vm, &vm_cfg) != 0) {
+        runtime_unload(rt);
         return -3;
     }
 
     if (runtime_run_init_pous(rt) != 0) {
+        runtime_unload(rt);
         return -6;
     }
     runtime_retain_restore(rt);
@@ -240,6 +291,7 @@ int mplc_runtime_load_package(mplc_runtime_t *rt, const uint8_t *data, size_t si
     mplc_io_init(&rt->io_ctx, rt->pkg.io_map, rt->pkg.io_count, rt->data_segment, rt->pkg.data_size);
 
     if (mplc_motion_init(0U) != 0) {
+        runtime_unload(rt);
         return -5;
     }
 
@@ -251,6 +303,7 @@ int mplc_runtime_load_package(mplc_runtime_t *rt, const uint8_t *data, size_t si
     sched_cfg.default_cycle_us = rt->pkg.header ? MPLC_LE32(rt->pkg.header->default_cycle_us) : 10000U;
 
     if (mplc_scheduler_create(&rt->scheduler, &sched_cfg) != 0) {
+        runtime_unload(rt);
         return -4;
     }
     mplc_scheduler_set_io_hooks(rt->scheduler, runtime_io_read, runtime_io_write);
@@ -278,6 +331,21 @@ int mplc_runtime_run(mplc_runtime_t *rt, uint32_t max_cycles)
         return -1;
     }
     return mplc_scheduler_run(rt->scheduler, runtime_cycle, rt, max_cycles);
+}
+
+int mplc_runtime_last_vm_result(const mplc_runtime_t *rt)
+{
+    return rt ? rt->last_vm_result : MPLC_VM_ERR_ARG;
+}
+
+uint64_t mplc_runtime_instruction_count(const mplc_runtime_t *rt)
+{
+    mplc_vm_stats_t stats;
+    memset(&stats, 0, sizeof(stats));
+    if (rt) {
+        mplc_vm_get_stats(rt->vm, &stats);
+    }
+    return stats.instructions_executed;
 }
 
 bool mplc_runtime_get_bool(mplc_runtime_t *rt, uint32_t offset)

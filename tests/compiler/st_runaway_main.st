@@ -1,0 +1,13 @@
+VAR_GLOBAL
+    Go AT %IX0.0 : BOOL;
+    Done AT %QX0.0 : BOOL;
+END_VAR
+PROGRAM Main
+VAR
+    n : DINT;
+END_VAR
+Done := TRUE;
+WHILE Go DO
+    n := n + 1;
+END_WHILE;
+END_PROGRAM

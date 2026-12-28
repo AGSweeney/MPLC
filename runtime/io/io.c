@@ -25,7 +25,7 @@ static void read_channel(const mplc_io_entry_t *entry, uint8_t *data, size_t dat
     case MPLC_TYPE_REAL: {
         float val = 0.0f;
         mplc_hal_analog_read(index, &val);
-        if (data_offset + sizeof(float) <= data_size) {
+        if (data_size >= sizeof(float) && data_offset <= data_size - sizeof(float)) {
             memcpy(data + data_offset, &val, sizeof(float));
         }
         break;
@@ -35,7 +35,7 @@ static void read_channel(const mplc_io_entry_t *entry, uint8_t *data, size_t dat
         double dval;
         mplc_hal_analog_read(index, &val);
         dval = (double)val;
-        if (data_offset + sizeof(double) <= data_size) {
+        if (data_size >= sizeof(double) && data_offset <= data_size - sizeof(double)) {
             memcpy(data + data_offset, &dval, sizeof(double));
         }
         break;
@@ -47,7 +47,7 @@ static void read_channel(const mplc_io_entry_t *entry, uint8_t *data, size_t dat
         int16_t ival;
         mplc_hal_analog_read(index, &val);
         ival = (int16_t)val;
-        if (data_offset + sizeof(int16_t) <= data_size) {
+        if (data_size >= sizeof(int16_t) && data_offset <= data_size - sizeof(int16_t)) {
             memcpy(data + data_offset, &ival, sizeof(int16_t));
         }
         break;
@@ -59,7 +59,7 @@ static void read_channel(const mplc_io_entry_t *entry, uint8_t *data, size_t dat
         int32_t ival;
         mplc_hal_analog_read(index, &val);
         ival = (int32_t)val;
-        if (data_offset + sizeof(int32_t) <= data_size) {
+        if (data_size >= sizeof(int32_t) && data_offset <= data_size - sizeof(int32_t)) {
             memcpy(data + data_offset, &ival, sizeof(int32_t));
         }
         break;
@@ -83,7 +83,7 @@ static void write_channel(const mplc_io_entry_t *entry, const uint8_t *data, siz
         break;
     }
     case MPLC_TYPE_REAL: {
-        if (data_offset + sizeof(float) <= data_size) {
+        if (data_size >= sizeof(float) && data_offset <= data_size - sizeof(float)) {
             float val = 0.0f;
             memcpy(&val, data + data_offset, sizeof(float));
             mplc_hal_analog_write(index, val);
@@ -91,7 +91,7 @@ static void write_channel(const mplc_io_entry_t *entry, const uint8_t *data, siz
         break;
     }
     case MPLC_TYPE_LREAL: {
-        if (data_offset + sizeof(double) <= data_size) {
+        if (data_size >= sizeof(double) && data_offset <= data_size - sizeof(double)) {
             double val = 0.0;
             memcpy(&val, data + data_offset, sizeof(double));
             mplc_hal_analog_write(index, (float)val);
@@ -101,7 +101,7 @@ static void write_channel(const mplc_io_entry_t *entry, const uint8_t *data, siz
     case MPLC_TYPE_INT:
     case MPLC_TYPE_UINT:
     case MPLC_TYPE_WORD: {
-        if (data_offset + sizeof(int16_t) <= data_size) {
+        if (data_size >= sizeof(int16_t) && data_offset <= data_size - sizeof(int16_t)) {
             int16_t val = 0;
             memcpy(&val, data + data_offset, sizeof(int16_t));
             mplc_hal_analog_write(index, (float)val);
@@ -111,7 +111,7 @@ static void write_channel(const mplc_io_entry_t *entry, const uint8_t *data, siz
     case MPLC_TYPE_DINT:
     case MPLC_TYPE_UDINT:
     case MPLC_TYPE_DWORD: {
-        if (data_offset + sizeof(int32_t) <= data_size) {
+        if (data_size >= sizeof(int32_t) && data_offset <= data_size - sizeof(int32_t)) {
             int32_t val = 0;
             memcpy(&val, data + data_offset, sizeof(int32_t));
             mplc_hal_analog_write(index, (float)val);

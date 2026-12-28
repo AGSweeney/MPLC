@@ -37,6 +37,9 @@ typedef struct {
     uint32_t       retain_range_count;
 } mplc_loaded_pkg_t;
 
+/* Parse and validate a package image. The image is not copied and must outlive
+ * the result. Returns 0, or: -1 bad argument, -2 magic/ABI, -3 section table,
+ * -4 section bounds, -5 POU code range, -6 I/O data range, -7 RETAIN range. */
 int  mplc_loader_parse(const uint8_t *data, size_t size, mplc_loaded_pkg_t *out);
 bool mplc_loader_validate(const uint8_t *data, size_t size);
 

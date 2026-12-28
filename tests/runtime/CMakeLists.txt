@@ -211,3 +211,23 @@ add_test(NAME ld_branch_ton_or_compile COMMAND ${CMAKE_COMMAND}
 )
 add_test(NAME ld_branch_ton_or COMMAND test_ld_branch_ton_or)
 set_tests_properties(ld_branch_ton_or PROPERTIES DEPENDS ld_branch_ton_or_compile)
+
+# Instruction budgets and reload safety.
+add_executable(test_runtime_limits test_runtime_limits.c)
+target_link_libraries(test_runtime_limits PRIVATE mplc_runtime mplc_hal_generic)
+target_include_directories(test_runtime_limits PRIVATE ${CMAKE_SOURCE_DIR}/platforms/generic)
+add_test(NAME runtime_limits COMMAND test_runtime_limits)
+set_tests_properties(runtime_limits PROPERTIES TIMEOUT 60)
+
+# The same limits on real compiler output.
+foreach(sample st_runaway_main st_runaway_nested)
+    add_test(NAME ${sample}_compile COMMAND ${CMAKE_COMMAND}
+        -D MPLC=$<TARGET_FILE:mplc>
+        -D SRC=${CMAKE_SOURCE_DIR}/tests/compiler/${sample}.st
+        -D OUT=${CMAKE_BINARY_DIR}/tests/${sample}.mplc
+        -P ${CMAKE_SOURCE_DIR}/tests/compiler/run_compile.cmake)
+endforeach()
+add_test(NAME runaway_main COMMAND test_runtime_limits runaway ${CMAKE_BINARY_DIR}/tests/st_runaway_main.mplc)
+add_test(NAME runaway_nested COMMAND test_runtime_limits runaway ${CMAKE_BINARY_DIR}/tests/st_runaway_nested.mplc)
+set_tests_properties(runaway_main PROPERTIES DEPENDS st_runaway_main_compile TIMEOUT 20)
+set_tests_properties(runaway_nested PROPERTIES DEPENDS st_runaway_nested_compile TIMEOUT 20)

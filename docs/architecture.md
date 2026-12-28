@@ -36,6 +36,29 @@ Binary `.mplc` files use little-endian layout defined in `schema/mplc_abi.h`:
 
 On big-endian targets (NetBurner MOD54415), the loader applies endian helpers from `schema/mplc_endian.h`.
 
+## Package validation and execution limits
+
+`mplc_loader_parse` rejects images whose sections, POU code ranges, I/O data offsets or RETAIN ranges fall outside the package, using overflow-safe arithmetic on 32-bit targets. `mplc_runtime_load_package` also rejects packages needing more data or FB arena than the host allocated. Both checks happen before the running program is replaced, so a rejected reload leaves it running. If a later step fails (for example an initializer fault), no program is loaded.
+
+While executing, the VM checks operands, jumps, calls and native FB instances against their bounds. A faulted cycle does not write outputs.
+
+`mplc_runtime_config_t` has two optional instruction budgets, both 0 (unlimited) by default:
+
+- `init_instruction_budget`: all initializer POUs of one load.
+- `scan_instruction_budget`: all tasks of one cycle.
+
+Nested FUNCTION and FUNCTION_BLOCK calls count against the same budget. Exhaustion is reported by `mplc_runtime_last_vm_result` as `MPLC_VM_ERR_BUDGET`. Budgets count instructions rather than time, so the same program and inputs always stop at the same instruction. They do not replace a hardware or host watchdog.
+
+Measured cost of validation and bounds checks, compared with revision `e5fda33`:
+
+| Measurement | Before | After |
+|---|---|---|
+| MOD54415 runtime code, `m68k-elf-gcc` 8.1 `-mcpu=54418 -O2` | 39,262 bytes | 40,908 bytes (+1,646) |
+| MOD54415 static RAM | 2,142 bytes | 2,142 bytes |
+| `st_iec_suite` scan, x86-64 GCC 13 `-O2` | 4.6 us | 5.4 us (about +15 to 20%) |
+
+The checks run whether or not a budget is set. Scan time has not been measured on embedded hardware; measure it there before adopting this runtime on a target with a tight cycle.
+
 ## Ports
 
 | Port | Path | Purpose |
