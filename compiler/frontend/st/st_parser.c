@@ -130,6 +130,8 @@ typedef struct {
     int         native_fb;     /* -1 or mplc_native_fb_t */
     int32_t     native_off;    /* fb arena offset (static instances) */
     uint32_t    slot_member;   /* inst-rel slot holding arena offset (FB members) */
+    uint16_t    channel;       /* emitted channel when dir != MEM */
+    uint32_t    line;          /* declaration */
 } st_var_t;
 
 typedef struct {
@@ -189,6 +191,7 @@ typedef struct {
     /* native FB arena cursor */
     uint32_t        fb_arena_cursor;
 
+    uint32_t        line_base;    /* added to token lines (ST inside XML) */
     int             error;
 } st_ctx_t;
 
@@ -215,6 +218,7 @@ static const st_token_t *peek(st_ctx_t *ctx)
 static const st_token_t *advance(st_ctx_t *ctx)
 {
     const st_token_t *t = peek(ctx);
+    ir_set_loc(t->line + ctx->line_base, 0);
     if (ctx->pos + 1U < ctx->toks.count) {
         ctx->pos++;
     }
@@ -3072,7 +3076,24 @@ static bool parse_const_i64(st_ctx_t *ctx, int64_t *out)
     return true;
 }
 
+static int parse_stmt_body(st_ctx_t *ctx, ir_stmt_t **stmts, uint32_t *count);
+
+/* Every statement a source statement expands to belongs to the line it starts on. */
 static int parse_stmt(st_ctx_t *ctx, ir_stmt_t **stmts, uint32_t *count)
+{
+    const uint32_t first = *count;
+    const uint32_t line = cur_line(ctx) + ctx->line_base;
+    uint32_t i;
+    int rc = parse_stmt_body(ctx, stmts, count);
+    for (i = first; i < *count; i++) {
+        if ((*stmts)[i].loc.line == 0U) {
+            (*stmts)[i].loc.line = line;
+        }
+    }
+    return rc;
+}
+
+static int parse_stmt_body(st_ctx_t *ctx, ir_stmt_t **stmts, uint32_t *count)
 {
     if (accept_sym(ctx, ";")) {
         return 0;
@@ -3861,6 +3882,7 @@ static int parse_var_block(st_ctx_t *ctx, st_scope_t *scope,
 
     while (!at_kw(ctx, "END_VAR")) {
         char names[8][64];
+        uint32_t lines[8];
         int name_count = 0;
         st_address_t addr;
         bool has_addr = false;
@@ -3882,6 +3904,7 @@ static int parse_var_block(st_ctx_t *ctx, st_scope_t *scope,
             }
             strncpy(names[name_count], peek(ctx)->text, 63);
             names[name_count][63] = '\0';
+            lines[name_count] = cur_line(ctx) + ctx->line_base;
             name_count++;
             advance(ctx);
             if (accept_sym(ctx, ",")) {
@@ -3919,6 +3942,7 @@ static int parse_var_block(st_ctx_t *ctx, st_scope_t *scope,
             v->constant = is_constant;
             v->retain = is_retain;
             v->inst_rel = inst_rel;
+            v->line = lines[n];
 
             if (tref.native_fb >= 0) {
                 v->native_fb = tref.native_fb;
@@ -3973,6 +3997,7 @@ static int parse_var_block(st_ctx_t *ctx, st_scope_t *scope,
                     }
                     v->dir = addr.area == 'I' ? MPLC_IO_IN : MPLC_IO_OUT;
                     v->offset = alloc_data(ctx, v->type->size, v->type->align);
+                    v->channel = channel;
                     v->io_slot = register_io_entry(ctx, v->name, eff, v->dir,
                                                    channel, v->offset);
                 }
@@ -4511,6 +4536,58 @@ static int parse_pou(st_ctx_t *ctx, ir_pou_kind_t kind)
 /* Entry points                                                        */
 /* ------------------------------------------------------------------ */
 
+/* ---- names for the manifest ---- */
+
+static void describe_scope(st_ctx_t *ctx, const char *scope_name, const char *prefix,
+                           const st_scope_t *scope, bool in_instance, uint32_t base)
+{
+    uint32_t i;
+    for (i = 0; i < scope->count; i++) {
+        const st_var_t *v = &scope->vars[i];
+        ir_symbol_t s;
+        memset(&s, 0, sizeof(s));
+        snprintf(s.scope, sizeof(s.scope), "%s", scope_name);
+        if (snprintf(s.name, sizeof(s.name), "%s%s", prefix, v->name) >= (int)sizeof(s.name)) {
+            continue; /* never record a truncated, possibly ambiguous name */
+        }
+        s.line = v->line;
+        s.bit = v->is_bit ? (int)v->bit : -1;
+        s.direction = v->dir;
+        s.channel = v->channel;
+        s.storage = v->inst_rel && !in_instance ? IR_SYM_INSTANCE : IR_SYM_DATA;
+        if (v->native_fb >= 0) {
+            const st_natfb_desc_t *d = natfb_by_type((mplc_native_fb_t)v->native_fb);
+            if (v->inst_rel) {
+                continue; /* its arena offset is only known at run time */
+            }
+            s.storage = IR_SYM_NATIVE_FB;
+            s.offset = (uint32_t)v->native_off;
+            s.size = mplc_stdlib_instance_size((mplc_native_fb_t)v->native_fb);
+            snprintf(s.type_name, sizeof(s.type_name), "%s", d ? d->name : "FB");
+        } else if (v->type) {
+            s.offset = base + v->offset;
+            s.size = v->type->size;
+            s.scalar = type_is_scalar(v->type) && !type_is_string(v->type);
+            if (s.scalar) {
+                s.type = type_effective(v->type);
+            }
+            snprintf(s.type_name, sizeof(s.type_name), "%s",
+                     v->type->name[0] ? v->type->name
+                     : v->type->kind == ST_TYPE_ARRAY ? "ARRAY"
+                     : type_is_string(v->type) ? "STRING" : "");
+            if (v->type->kind == ST_TYPE_FB && s.storage == IR_SYM_DATA) {
+                const st_pou_info_t *fb = &ctx->pous[v->type->pou_index];
+                char inner[192];
+                s.size = fb->instance_size;
+                if (snprintf(inner, sizeof(inner), "%s.", s.name) < (int)sizeof(inner)) {
+                    describe_scope(ctx, scope_name, inner, &fb->scope, true, s.offset);
+                }
+            }
+        }
+        ir_module_add_symbol(ctx->mod, &s);
+    }
+}
+
 int st_parse_source(const char *source, const char *filename, ir_module_t *mod,
                     sym_table_t *globals, diag_ctx_t *diag)
 {
@@ -4526,6 +4603,7 @@ int st_parse_source(const char *source, const char *filename, ir_module_t *mod,
     ctx->diag = diag;
     ctx->mod = mod;
     ctx->globals = globals;
+    ctx->line_base = ir_get_loc().line > 0U ? ir_get_loc().line - 1U : 0U;
 
     if (st_lex(source, ctx->file, &ctx->toks, diag) != 0) {
         st_token_list_free(&ctx->toks);
@@ -4580,6 +4658,14 @@ int st_parse_source(const char *source, const char *filename, ir_module_t *mod,
     if (ctx->error) {
         rc = -1;
     }
+    if (rc == 0) {
+        uint32_t i;
+        describe_scope(ctx, "", "", &ctx->global_scope, false, 0U);
+        for (i = 0; i < ctx->pou_count; i++) {
+            describe_scope(ctx, ctx->pous[i].name, "", &ctx->pous[i].scope, false, 0U);
+        }
+    }
+    ir_set_loc(0U, 0);
     st_token_list_free(&ctx->toks);
     free(ctx);
     return diag->error_count > 0U ? -1 : rc;

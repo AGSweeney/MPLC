@@ -40,11 +40,19 @@ typedef enum {
     IR_UN_NOT, IR_UN_NEG
 } ir_unop_t;
 
+/* Where something came from. line: 1-based line of the input file, 0 = unknown.
+ * element: persistent localId of a ladder element, 0 = none. */
+typedef struct {
+    uint32_t line;
+    int32_t  element;
+} ir_loc_t;
+
 typedef struct ir_expr ir_expr_t;
 typedef struct ir_stmt ir_stmt_t;
 
 struct ir_expr {
     ir_expr_kind_t kind;
+    ir_loc_t       loc;
     mplc_type_t    type;
     uint32_t       str_cap;   /* capacity for STRING-typed values */
     ir_expr_t     *left;
@@ -172,6 +180,7 @@ typedef struct {
 
 struct ir_stmt {
     ir_stmt_kind_t kind;
+    ir_loc_t       loc;   /* zero = same as the enclosing statement */
     union {
         struct {
             ir_expr_t *target;
@@ -232,6 +241,36 @@ typedef struct {
     uint8_t *bytes; /* owned */
 } ir_init_data_t;
 
+/* Names for the compiler manifest; never used for code generation. */
+typedef enum {
+    IR_SYM_DATA,        /* absolute offset in the data segment */
+    IR_SYM_INSTANCE,    /* offset inside a FUNCTION_BLOCK instance */
+    IR_SYM_NATIVE_FB    /* offset in the native FB arena */
+} ir_sym_storage_t;
+
+typedef struct {
+    char        scope[64];      /* POU name; empty = global */
+    char        name[192];      /* members of FB instances: "Instance.Member" */
+    char        type_name[64];
+    ir_sym_storage_t storage;
+    bool        scalar;         /* elementary and not STRING */
+    mplc_type_t type;           /* only if scalar */
+    uint32_t    offset;
+    uint32_t    size;
+    int         bit;            /* -1, or the bit of a %MX variable */
+    mplc_io_direction_t direction;
+    uint16_t    channel;        /* emitted channel if direction is not MEM */
+    uint32_t    line;
+} ir_symbol_t;
+
+typedef struct {
+    uint16_t pou_id;
+    ir_loc_t loc;
+    uint32_t rung;              /* 1-based */
+    char     kind[16];
+    char     name[64];
+} ir_element_t;
+
 typedef struct {
     ir_pou_t  *pous;
     uint32_t   pou_count;
@@ -245,6 +284,10 @@ typedef struct {
     uint32_t   retain_range_count;
     ir_init_data_t *init_data;
     uint32_t   init_data_count;
+    ir_symbol_t  *symbols;
+    uint32_t   symbol_count;
+    ir_element_t *elements;
+    uint32_t   element_count;
 } ir_module_t;
 
 ir_expr_t *ir_expr_literal_bool(bool v);
@@ -273,6 +316,11 @@ ir_expr_t *ir_expr_call(uint16_t pou_id, bool is_fb, ir_expr_t *inst_addr,
                         ir_stmt_t *out_stores, uint32_t out_store_count,
                         ir_expr_t *result, mplc_type_t type);
 
+/* Location stamped on every expression created from now on. The compiler is
+ * single-threaded. */
+void     ir_set_loc(uint32_t line, int32_t element);
+ir_loc_t ir_get_loc(void);
+
 void ir_module_init(ir_module_t *mod);
 void ir_module_free(ir_module_t *mod);
 int  ir_module_add_pou(ir_module_t *mod, const ir_pou_t *pou);
@@ -280,6 +328,8 @@ int  ir_module_add_global(ir_module_t *mod, const ir_var_t *var);
 int  ir_module_add_fb_instance(ir_module_t *mod, mplc_native_fb_t fb_type,
                                int32_t instance_offset, uint16_t instance_id);
 int  ir_module_add_retain_range(ir_module_t *mod, uint32_t offset, uint32_t size);
+int  ir_module_add_symbol(ir_module_t *mod, const ir_symbol_t *symbol);
+int  ir_module_add_element(ir_module_t *mod, const ir_element_t *element);
 int  ir_module_add_init_data(ir_module_t *mod, uint32_t offset,
                              const uint8_t *bytes, uint32_t size);
 

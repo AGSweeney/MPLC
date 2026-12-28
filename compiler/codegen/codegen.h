@@ -10,12 +10,22 @@
 #include "mplc_abi.h"
 #include <stdint.h>
 
+/* Code from offset up to the next mark came from loc. */
+typedef struct {
+    uint32_t offset;
+    ir_loc_t loc;
+} codegen_mark_t;
+
 typedef struct {
     uint8_t *bytes;
     uint32_t size;
     uint32_t capacity;
     uint32_t max_stack;
     uint32_t stack_depth;
+    ir_loc_t        loc;
+    codegen_mark_t *marks;
+    uint32_t        mark_count;
+    uint32_t        mark_capacity;
 } codegen_buf_t;
 
 typedef struct {

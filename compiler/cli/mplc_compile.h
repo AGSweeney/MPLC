@@ -15,6 +15,11 @@ extern "C" {
 /* Compile input source to output .mplc package. Returns 0 on success. */
 int mplc_compile_file(const char *input, const char *output, diag_ctx_t *diag);
 
+/* The same, and also write names and source locations as JSON to `manifest`
+ * (NULL = none). The package is byte-identical either way. docs/manifest.md */
+int mplc_compile_file_with_manifest(const char *input, const char *output,
+                                    const char *manifest, diag_ctx_t *diag);
+
 #ifdef __cplusplus
 }
 #endif

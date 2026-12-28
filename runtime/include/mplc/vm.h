@@ -61,6 +61,11 @@ void mplc_vm_get_stats(mplc_vm_t *vm, mplc_vm_stats_t *stats);
  * (default). Counts instructions, never time, so it is deterministic. */
 void mplc_vm_set_budget(mplc_vm_t *vm, uint32_t instructions);
 
+/* Offset in the CODE section of the last instruction started, or -1. Only
+ * available when built with MPLC_VM_TRACK_LOCATION; off by default because it
+ * costs a store per instruction. */
+int32_t mplc_vm_last_code_offset(const mplc_vm_t *vm);
+
 /* Operand bytes following an opcode, or -1 if the VM does not implement it. */
 int  mplc_vm_operand_size(uint8_t opcode);
 

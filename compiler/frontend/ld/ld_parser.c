@@ -44,6 +44,8 @@ typedef struct {
 
 typedef struct {
     int           local_id;
+    bool          persistent;  /* local_id is in the file, not made up here */
+    uint32_t      line;
     ld_elem_kind_t kind;
     char          variable[64];
     int           negated;
@@ -101,6 +103,18 @@ typedef struct {
 static diag_ctx_t *g_ld_diag;
 static const char *g_ld_file;
 static int         g_ld_error;
+static const char *g_ld_xml;
+static uint32_t    g_ld_line;      /* line of the file g_ld_xml starts on */
+
+static uint32_t ld_line_of(const char *p)
+{
+    const char *q;
+    uint32_t line = g_ld_line;
+    for (q = g_ld_xml; q < p; q++) {
+        line += *q == '\n';
+    }
+    return line;
+}
 
 static void ld_error(const char *fmt, ...)
 {
@@ -372,6 +386,8 @@ static void ld_parse_element_tag(const char *tag, int rung_index, ld_rung_t *run
     element.row = ld_attr_int(tag, "row", 0);
     element.col = ld_attr_int(tag, "col", 0);
     element.local_id = ld_attr_int(tag, "localId", 0);
+    element.persistent = element.local_id > 0;
+    element.line = ld_line_of(tag);
     element.instance_offset = -1;
     element.trig_instance_offset = -1;
 
@@ -458,7 +474,7 @@ static mplc_type_t ld_type_from_attr(const char *type_name)
     return MPLC_TYPE_BOOL;
 }
 
-static void ld_register_var_declaration(const char *tag, sym_table_t *globals)
+static void ld_register_var_declaration(const char *tag, sym_table_t *globals, ir_module_t *mod)
 {
     char name[64];
     char type_name[16];
@@ -502,15 +518,31 @@ static void ld_register_var_declaration(const char *tag, sym_table_t *globals)
         }
     }
 
-    sym_table_add(globals, name, ty, dir, io_idx);
+    if (sym_table_add(globals, name, ty, dir, io_idx) == 0) {
+        const sym_entry_t *e = ld_lookup(globals, name);
+        ir_symbol_t s;
+        memset(&s, 0, sizeof(s));
+        snprintf(s.name, sizeof(s.name), "%s", name);
+        snprintf(s.type_name, sizeof(s.type_name), "%s", type_name);
+        s.storage = IR_SYM_DATA;
+        s.scalar = true;
+        s.type = ty;
+        s.offset = e->offset;
+        s.size = mplc_type_mem_size(ty);
+        s.bit = -1;
+        s.direction = dir;
+        s.channel = io_idx;
+        s.line = ld_line_of(tag);
+        ir_module_add_symbol(mod, &s);
+    }
 }
 
-static void ld_register_var_declarations(const char *xml, sym_table_t *globals)
+static void ld_register_var_declarations(const char *xml, sym_table_t *globals, ir_module_t *mod)
 {
     const char *p = xml;
     while (p && *p) {
         if (strncmp(p, "<varDeclaration", 15) == 0) {
-            ld_register_var_declaration(p, globals);
+            ld_register_var_declaration(p, globals, mod);
         }
         p++;
     }
@@ -1162,7 +1194,26 @@ static int ld_assign_fb_instances(ld_program_t *program, ir_module_t *mod)
     return 0;
 }
 
+static void ld_set_loc(const ld_element_t *element)
+{
+    ir_set_loc(element->line, element->persistent ? element->local_id : 0);
+}
+
+static ir_expr_t *ld_element_expr_at(sym_table_t *globals, const ld_element_t *element);
+
+/* A contact's own instructions belong to it; the AND/OR joining contacts belongs
+ * to the coil or block they drive. */
 static ir_expr_t *ld_element_expr(sym_table_t *globals, const ld_element_t *element)
+{
+    ir_loc_t before = ir_get_loc();
+    ir_expr_t *expr;
+    ld_set_loc(element);
+    expr = ld_element_expr_at(globals, element);
+    ir_set_loc(before.line, before.element);
+    return expr;
+}
+
+static ir_expr_t *ld_element_expr_at(sym_table_t *globals, const ld_element_t *element)
 {
     if (element->kind == LD_ELEM_CONTACT) {
         ir_expr_t *expr;
@@ -1672,6 +1723,7 @@ static int ld_append_stmt(ir_stmt_t **stmts, uint32_t *stmt_count, const ir_stmt
     }
     *stmts = tmp;
     (*stmts)[*stmt_count] = *stmt;
+    (*stmts)[*stmt_count].loc = ir_get_loc();
     (*stmt_count)++;
     return 0;
 }
@@ -1802,7 +1854,9 @@ static int ld_lower_rung(const ld_rung_t *rung, sym_table_t *globals,
     for (i = 0; i < rung->element_count; i++) {
         const ld_element_t *element = &rung->elements[i];
         if (element->kind == LD_ELEM_CONTACT && element->edge != LD_EDGE_NONE) {
-            ir_expr_t *clk = ld_var_expr(globals, element->variable);
+            ir_expr_t *clk;
+            ld_set_loc(element);
+            clk = ld_var_expr(globals, element->variable);
             if (element->negated) {
                 clk = ir_expr_unop(IR_UN_NOT, clk, MPLC_TYPE_BOOL);
             }
@@ -1821,7 +1875,9 @@ static int ld_lower_rung(const ld_rung_t *rung, sym_table_t *globals,
             const ld_pin_t *en_pin = ld_find_pin(element, "EN");
             const ld_pin_t *eno_pin = ld_find_pin(element, "ENO");
             ir_expr_t *en_expr = NULL;
-            ir_expr_t **params = ld_build_fb_params(rung, element, globals, fb_type, &param_count);
+            ir_expr_t **params;
+            ld_set_loc(element);
+            params = ld_build_fb_params(rung, element, globals, fb_type, &param_count);
             if (!params) {
                 return -1;
             }
@@ -1872,6 +1928,7 @@ static int ld_lower_rung(const ld_rung_t *rung, sym_table_t *globals,
         if (element->kind < LD_ELEM_COIL) {
             continue;
         }
+        ld_set_loc(element);
         if (ld_append_coil_stmt(rung, globals, element, program, stmts, stmt_count) != 0) {
             return -1;
         }
@@ -2007,7 +2064,10 @@ int ld_parse_xml_fragment(const char *xml, const char *file, ir_module_t *mod,
     g_ld_file = file;
     g_ld_error = 0;
 
-    ld_register_var_declarations(xml, globals);
+    g_ld_xml = xml;
+    g_ld_line = ir_get_loc().line > 0U ? ir_get_loc().line : 1U;
+    ir_set_loc(0U, 0);
+    ld_register_var_declarations(xml, globals, mod);
 
     if (ld_parse_program(xml, &program) != 0) {
         diag_emit(diag, DIAG_WARNING, file, 0, "LD fragment had no rungs; emitting NOP rung");
@@ -2037,6 +2097,22 @@ int ld_parse_xml_fragment(const char *xml, const char *file, ir_module_t *mod,
             }
         }
         for (i = 0; i < program.rung_count; i++) {
+            uint32_t k;
+            for (k = 0; k < program.rungs[i].element_count; k++) {
+                static const char *const kinds[] = { "contact", "block", "coil", "jump", "return" };
+                const ld_element_t *from = &program.rungs[i].elements[k];
+                ir_element_t to;
+                memset(&to, 0, sizeof(to));
+                to.pou_id = (uint16_t)(mod->pou_count + 1U);
+                to.loc.line = from->line;
+                to.loc.element = from->persistent ? from->local_id : 0;
+                to.rung = i + 1U;
+                snprintf(to.kind, sizeof(to.kind), "%s", kinds[from->kind]);
+                snprintf(to.name, sizeof(to.name), "%s",
+                         from->kind == LD_ELEM_BLOCK ? from->type_name
+                         : from->kind == LD_ELEM_JUMP ? from->jump_label : from->variable);
+                ir_module_add_element(mod, &to);
+            }
             if (ld_lower_rung(&program.rungs[i], globals, &program,
                               &stmts, &stmt_count) != 0) {
                 rc = -1;
@@ -2045,6 +2121,7 @@ int ld_parse_xml_fragment(const char *xml, const char *file, ir_module_t *mod,
         }
     }
 
+    ir_set_loc(0U, 0);
     ld_free_program(&program);
 
     if (stmt_count == 0U) {

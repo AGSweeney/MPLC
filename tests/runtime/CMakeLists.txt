@@ -231,3 +231,25 @@ add_test(NAME runaway_main COMMAND test_runtime_limits runaway ${CMAKE_BINARY_DI
 add_test(NAME runaway_nested COMMAND test_runtime_limits runaway ${CMAKE_BINARY_DIR}/tests/st_runaway_nested.mplc)
 set_tests_properties(runaway_main PROPERTIES DEPENDS st_runaway_main_compile TIMEOUT 20)
 set_tests_properties(runaway_nested PROPERTIES DEPENDS st_runaway_nested_compile TIMEOUT 20)
+
+# Names and source locations; also proves the package does not depend on them.
+add_executable(test_manifest ${CMAKE_SOURCE_DIR}/tests/compiler/test_manifest.c)
+target_link_libraries(test_manifest PRIVATE mplc_compiler)
+function(manifest_test name source)
+    add_test(NAME manifest_${name} COMMAND test_manifest
+        ${CMAKE_SOURCE_DIR}/tests/compiler/${source} ${CMAKE_BINARY_DIR}/tests/manifest_${name} ${ARGN})
+endfunction()
+manifest_test(ladder sample_ld_ton5s.xml
+    "\"name\": \"Input\", \"type\": \"BOOL\", \"scalar\": true, \"storage\": \"data\", \"offset\": 0, \"size\": 1, \"direction\": \"input\", \"channel\": 0, \"line\": 11"
+    "\"id\": 2, \"kind\": \"block\", \"name\": \"TON\", \"rung\": 1, \"line\": 15"
+    ", 14, 1" ", 15, 2" ", 18, 3")
+manifest_test(ladder_branch sample_ld_branch_ton_or.xml)
+manifest_test(ladder_edge sample_ld_pn_edge.xml)
+manifest_test(ladder_en_eno sample_ld_en_eno.xml)
+manifest_test(ladder_jump sample_ld_jump.xml)
+manifest_test(nested st_runaway_nested.st
+    "\"scope\": \"Main\", \"name\": \"o.i.v\", \"type\": \"DINT\", \"scalar\": true, \"storage\": \"data\""
+    "\"scope\": \"Inner\", \"name\": \"v\", \"type\": \"DINT\", \"scalar\": true, \"storage\": \"instance\""
+    ", 13, 0")
+manifest_test(iec_suite st_iec_suite.st)
+manifest_test(features st_features.st)

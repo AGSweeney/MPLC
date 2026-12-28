@@ -11,6 +11,7 @@
 #include "semantic/semantic.h"
 #include "codegen/codegen.h"
 #include "linker/linker.h"
+#include "manifest/manifest.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +25,12 @@
 
 int mplc_compile_file(const char *input, const char *output, diag_ctx_t *diag)
 {
+    return mplc_compile_file_with_manifest(input, output, NULL, diag);
+}
+
+int mplc_compile_file_with_manifest(const char *input, const char *output,
+                                    const char *manifest, diag_ctx_t *diag)
+{
     ir_module_t mod;
     sym_table_t globals;
     codegen_module_t cg;
@@ -31,6 +38,7 @@ int mplc_compile_file(const char *input, const char *output, diag_ctx_t *diag)
     int rc = 0;
     const char *ext = strrchr(input, '.');
 
+    ir_set_loc(0U, 0);
     ir_module_init(&mod);
     sym_table_init(&globals);
     memset(&cg, 0, sizeof(cg));
@@ -64,6 +72,12 @@ int mplc_compile_file(const char *input, const char *output, diag_ctx_t *diag)
             fwrite(pkg.data, 1, pkg.size, f);
             fclose(f);
         }
+    }
+
+    if (rc == 0 && manifest &&
+        manifest_write(manifest, &mod, &cg, pkg.data, pkg.size) != 0) {
+        diag_emit(diag, DIAG_ERROR, manifest, 0, "Cannot write manifest");
+        rc = -1;
     }
 
     linker_output_free(&pkg);
